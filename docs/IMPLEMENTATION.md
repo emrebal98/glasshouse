@@ -1306,7 +1306,7 @@ English app names in a Turkish sentence come back spelt as they sound
 ("Yutub"); the chat prompt says so and the model matches them by sound. Giving
 Whisper the app names as its `prompt` made it worse on unclear audio, writing
 the prompt back instead of the words. What was heard and the
-tool chosen are logged to `tvweb.log`. When the TV's keyboard is up the text is
+tool chosen are logged to `tvweb.log`. The chat prompt names what is on screen (Live TV with its channel from `apiadapter/tv/getCurrentChannel`, an input, an app), so a vague "next" is a channel in Live TV and a skip in an app; with channels on Glasshouse Home's list, a `channel` tool tunes one by number or name with `apiadapter/tv/openChannel`. When the TV's keyboard is up the text is
 typed through `sendText`; otherwise a chat request with tools turns it into a
 Glasshouse control, run through `doControl`.
 

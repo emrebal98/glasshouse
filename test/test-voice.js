@@ -26,6 +26,7 @@ process.on('exit', function () {
 
 var config = { allowControl: true, voice: { enabled: true, liveText: false, lang: 'tr',
   stt: { url: 'https://x/v1', model: 'w', key: 'k' }, ai: { url: 'https://x/v1', model: 'm', key: 'k' } } };
+var lunaParams = [], lastChat = null, channelList = null, lunaAnswers = {};
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
 var chats = 0, transcribed = [], sizes = [], holdTranscribe = null, chatError = null, chatContent;
 // Set to make a step throw or never answer.
@@ -83,7 +84,13 @@ function options(messagesPath, extra) {
     micStartMs: 50,
     tmpDir: wavDir,
     onPoll: function () { var w = pollWaiters; pollWaiters = []; w.forEach(function (fn) { fn(); }); },
-    luna: function (uri, params, cb) { noScheme(uri); lunaCalls.push(uri); setImmediate(function () { cb({ returnValue: true }); }); },
+    luna: function (uri, params, cb) {
+      noScheme(uri);
+      lunaCalls.push(uri);
+      lunaParams.push(params);
+      setImmediate(function () { cb(lunaAnswers[uri] || { returnValue: true }); });
+    },
+    channels: function (cb) { setImmediate(function () { cb(channelList); }); },
     subscription: Sub,
     connect: function () {
       if (connectThrows) throw new Error('EACCES');
@@ -103,6 +110,7 @@ function options(messagesPath, extra) {
       },
       chat: function (s, messages, tools, cb) {
         chats++;
+        lastChat = { messages: messages, tools: tools.map(function (t) { return t['function'].name; }) };
         setImmediate(function () { if (chatError) cb(chatError); else if (chatContent !== undefined) cb(null, { content: chatContent }); else cb(null, { tool_calls: [chatCall] }); });
       }
     },
@@ -202,6 +210,48 @@ tests.push(function () {
       assert.strictEqual(barLaunches, 1);
       assert.ok(lunaCalls.indexOf('com.webos.service.voiceinput/stopStreaming') !== -1);
       when(function () { return !wavsLeft().length; }, next);
+    });
+  });
+});
+
+// Live TV in front: its channel is in the prompt, and a channel asked for is tuned.
+tests.push(function () {
+  channelList = [{ id: 'c1', number: '1', name: 'TRT 1' }, { id: 'c5', number: '5', name: 'Kanal D' }];
+  lunaAnswers['com.webos.service.apiadapter/tv/getCurrentChannel'] = { returnValue: true, channelId: 'c1' };
+  foreground = 'com.webos.app.livetv';
+  chatCall = { 'function': { name: 'channel', arguments: '{"channel":"Kanal D"}' } };
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket; }, function () {
+    speak(400, 70); speak(600, 800); speak(900, 70);
+    when(function () { return states().indexOf('done') !== -1; }, function () {
+      assert.ok(/On screen now: Live TV, channel 1 TRT 1\./.test(lastChat.messages[0].content), lastChat.messages[0].content);
+      assert.ok(lastChat.tools.indexOf('channel') !== -1 && lastChat.tools.indexOf('channelStep') !== -1);
+      var at = lunaCalls.indexOf('com.webos.service.apiadapter/tv/openChannel');
+      assert.ok(at !== -1, lunaCalls.join());
+      assert.deepEqual(lunaParams[at], { channelId: 'c5' });
+      assert.deepEqual(controls, []);
+      assert.strictEqual(steps()[3].action, 'openChannel');
+      assert.strictEqual(steps()[3].name, 'Kanal D');
+      // Elsewhere: no channel read, and the screen named; no channels, no channel tools.
+      channelList = null;
+      foreground = 'netflix';
+      chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
+      reset();
+      lunaCalls = []; lunaParams = [];
+      when(function () { return !voice.busy(); }, function () {
+        fs.appendFileSync(LOG, TRIGGER);
+        when(function () { return socket; }, function () {
+          speak(400, 70); speak(600, 800); speak(900, 70);
+          when(function () { return states().indexOf('done') !== -1; }, function () {
+            assert.ok(/On screen now: the app Netflix\./.test(lastChat.messages[0].content), lastChat.messages[0].content);
+            assert.strictEqual(lastChat.tools.indexOf('channel'), -1);
+            assert.strictEqual(lunaCalls.indexOf('com.webos.service.apiadapter/tv/getCurrentChannel'), -1);
+            foreground = 'com.webos.app.livetv';
+            delete lunaAnswers['com.webos.service.apiadapter/tv/getCurrentChannel'];
+            when(function () { return !wavsLeft().length; }, next);
+          });
+        });
+      });
     });
   });
 });

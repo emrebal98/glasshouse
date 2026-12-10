@@ -154,3 +154,49 @@ assert.deepEqual(text.say(new Array(300).join('a')), { say: new Array(201).join(
 assert.strictEqual(text.say('   '), null);
 assert.strictEqual(text.say(null), null);
 assert.strictEqual(text.say(5), null);
+
+// Channels: offered only where there are some, matched by number then name.
+var channels = [
+  { id: 'c1', number: '1', name: 'TRT 1' }, { id: 'c5', number: '5', name: 'Kanal D' },
+  { id: 'c7', number: '7', name: 'Show TV' }, { id: 'c10', number: '10', name: 'TRT 1 HD' }
+];
+var chanTools = text.tools(apps, inputs, undefined, channels);
+var chanNames = chanTools.map(function (t) { return t.function.name; });
+assert.ok(chanNames.indexOf('channel') !== -1 && chanNames.indexOf('channelStep') !== -1, chanNames.join());
+assert.ok(/5 = Kanal D/.test(chanTools[chanNames.indexOf('channel')].function.description));
+assert.strictEqual(names.indexOf('channel'), -1, 'no channels, no channel tool');
+assert.strictEqual(text.tools(apps, inputs, undefined, []).map(function (t) { return t.function.name; }).indexOf('channelStep'), -1);
+var many = [];
+for (var n = 1; n <= 400; n++) many.push({ id: 'm' + n, number: String(n), name: 'Channel ' + n });
+assert.ok(text.tools(apps, inputs, undefined, many)[chanNames.indexOf('channel')].function.description.length < 4000);
+
+var chanCtx = { apps: apps, inputs: inputs, channels: channels };
+function tune(v) { return text.toControl(call('channel', { channel: v }), chanCtx); }
+assert.deepEqual(tune('5'), { action: 'openChannel', value: 'c5', name: 'Kanal D' });
+assert.deepEqual(tune(5), { action: 'openChannel', value: 'c5', name: 'Kanal D' });
+assert.deepEqual(tune('05'), { action: 'openChannel', value: 'c5', name: 'Kanal D' });
+assert.deepEqual(tune('kanal d'), { action: 'openChannel', value: 'c5', name: 'Kanal D' });
+assert.deepEqual(tune('KANAL-D'), { action: 'openChannel', value: 'c5', name: 'Kanal D' });
+assert.deepEqual(tune('TRT 1'), { action: 'openChannel', value: 'c1', name: 'TRT 1' }, 'exact name before a longer one');
+assert.deepEqual(tune('Show'), { action: 'openChannel', value: 'c7', name: 'Show TV' }, 'one channel starting so');
+assert.strictEqual(tune('TRT'), null, 'two channels start so');
+assert.strictEqual(tune('99'), null);
+assert.strictEqual(tune('Star'), null);
+assert.strictEqual(tune(''), null);
+assert.strictEqual(text.toControl(call('channel', { channel: '5' }), { apps: apps, inputs: inputs }), null, 'no list');
+assert.deepEqual(text.toControl(call('channelStep', { direction: 'up' }), chanCtx), { action: 'channel', value: 'up' });
+assert.deepEqual(text.toControl(call('channelStep', { direction: 'down' }), chanCtx), { action: 'channel', value: 'down' });
+assert.strictEqual(text.toControl(call('channelStep', { direction: 'sideways' }), chanCtx), null);
+
+// What is on screen, for the prompt.
+assert.strictEqual(text.screen(null, apps), 'the Home screen');
+assert.strictEqual(text.screen('netflix', apps), 'the app Netflix');
+assert.strictEqual(text.screen('com.webos.app.livetv', apps, { number: '5', name: 'Kanal D' }), 'Live TV, channel 5 Kanal D');
+assert.strictEqual(text.screen('com.webos.app.livetv', apps, null), 'Live TV');
+assert.strictEqual(text.screen('com.webos.app.hdmi2', apps), 'the TV input HDMI 2');
+assert.strictEqual(text.screen('some.app', apps), 'the app some.app');
+var onLive = text.prompt('tr', 'Live TV, channel 5 Kanal D');
+assert.ok(/On screen now: Live TV, channel 5 Kanal D\./.test(onLive), onLive);
+assert.ok(/names an app, input or channel/.test(onLive), onLive);
+assert.ok(!/On screen/.test(text.prompt('tr')));
+console.log('ALL test-voice-text.js channel assertions passed!');

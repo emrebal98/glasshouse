@@ -1404,6 +1404,8 @@ voice.init({
     cb(id === voicebar.APP ? voiceLastApp : id);
   },
   apps: telemetry.getInstalledApps,
+  // Glasshouse Home's list; a stale one will do rather than waiting on the TV.
+  channels: function (cb) { if (glasshouseHome) glasshouseHome.channelList(cb, true); else cb(null); },
   inputs: function () { return telemetry.inputNameMap; },
   switchableInputs: function () { return Object.keys(names.INPUTS); },
   services: servicesModule,

@@ -29,9 +29,10 @@ var LEVEL_EVERY_MS = 80;
 var CONDUCTOR = 'voiceconductor';
 // The voice bar's own app (lib/voicebar), never the app "close" means.
 var BAR_APP = 'com.tvweb.voicebar';
+var LIVE_TV = 'com.webos.app.livetv';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var appsFn, inputsFn, switchableFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
+var channelsFn, appsFn, inputsFn, switchableFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
 var availableFn, conductorKeptOffFn;
@@ -72,6 +73,7 @@ function init(opts) {
   servicesModule = opts.services || null;
   availableFn = opts.available || hasVoiceinput;
   conductorKeptOffFn = opts.conductorKeptOff || function () { return false; };
+  channelsFn = opts.channels || function (cb) { cb(null); };
   openBarFn = opts.openBar || function () {};
   switchedFn = opts.switched || function () {};
   writeSettingsFn = opts.writeSettings || function (patch, cb) { cb(null); };
@@ -393,13 +395,37 @@ function finish(s, reason) {
   });
 }
 
-function decide(s, words) {
+/*
+ * What a command is read against: the apps, inputs and channels it may name,
+ * and what is on screen, with Live TV's channel read as it is asked.
+ */
+function context(words, cb) {
   foregroundAppFn(function (fg) {
-    if (gone(s)) return;
-    var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
     var ctx = { apps: appsFn(), inputs: inputsFn(), switchableInputs: switchableFn(),
-      foregroundApp: fg && fg !== BAR_APP ? fg : null, words: words, lang: settings().lang || 'en' };
-    api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs, ctx.switchableInputs), function (err, m) {
+      foregroundApp: fg && fg !== BAR_APP ? fg : null, words: words, lang: settings().lang || 'en', channels: null };
+    channelsFn(function (list) {
+      ctx.channels = list && list.length ? list : null;
+      if (ctx.foregroundApp !== LIVE_TV) return ready(null);
+      lunaFn('com.webos.service.apiadapter/tv/getCurrentChannel', {}, function (r) {
+        var id = r && r.returnValue !== false && typeof r.channelId === 'string' ? r.channelId : null;
+        var hit = null;
+        (ctx.channels || []).forEach(function (c) { if (c.id === id) hit = c; });
+        ready(hit || (r && typeof r.channelNumber === 'string' ? { number: r.channelNumber, name: String(r.channelName || '') } : null));
+      });
+    });
+    function ready(channel) {
+      ctx.messages = [{ role: 'system', content: text.prompt(ctx.lang, text.screen(ctx.foregroundApp, ctx.apps, channel, ctx.inputs)) },
+        { role: 'user', content: words }];
+      ctx.tools = text.tools(ctx.apps, ctx.inputs, ctx.switchableInputs, ctx.channels);
+      cb(ctx);
+    }
+  });
+}
+
+function decide(s, words) {
+  context(words, function (ctx) {
+    if (gone(s)) return;
+    api.chat(aiSettings(), ctx.messages, ctx.tools, function (err, m) {
       if (gone(s)) return;
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
@@ -415,7 +441,13 @@ function decide(s, words) {
 }
 
 function run(s, words, c) {
-  doControlFn(c.action, c.value, function (r) {
+  // Tuning is not a control: openChannel tunes, and brings Live TV to the front.
+  var act = c.action === 'openChannel' ? function (cb) {
+    lunaFn('com.webos.service.apiadapter/tv/openChannel', { channelId: c.value }, function (r) {
+      cb({ ok: !!(r && r.returnValue), error: r && r.errorText });
+    });
+  } : function (cb) { doControlFn(c.action, c.value, cb); };
+  act(function (r) {
     if (gone(s)) return;
     if (!r || r.ok === false) return fail(s, 'control', r && r.error);
     done(s, words, null, c);
@@ -430,6 +462,7 @@ function done(s, words, answer, c) {
 
 // What the bar names after "Opening" or "Switching to": the app's or input's title.
 function nameOf(c) {
+  if (c.action === 'openChannel') return c.name || null;
   var i, apps = appsFn() || [], inputs = inputsFn() || {};
   if (c.action === 'launch_app') {
     for (i = 0; i < apps.length; i++) if (apps[i] && apps[i].id === c.value) return apps[i].title || null;
@@ -502,15 +535,16 @@ function aiSettings() {
 // A sentence through the model, without running it: the dashboard's Test.
 function test(words, cb) {
   privateDir();
-  var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
-  api.chat(aiSettings(), messages, text.tools(appsFn(), inputsFn(), switchableFn()), function (err, m) {
-    // The browser gets the error as the log does: curl's and the service's text can carry keys.
-    if (err) return cb({ ok: false, error: logDetail(err.message) });
-    var call = m && m.tool_calls && m.tool_calls[0];
-    var fn = call && call['function'];
-    cb({ ok: true, tool: fn && typeof fn.name === 'string' ? fn.name : null,
-      arguments: fn && fn.arguments !== undefined ? fn.arguments : null,
-      content: m && m.content || null });
+  context(words, function (ctx) {
+    api.chat(aiSettings(), ctx.messages, ctx.tools, function (err, m) {
+      // The browser gets the error as the log does: curl's and the service's text can carry keys.
+      if (err) return cb({ ok: false, error: logDetail(err.message) });
+      var call = m && m.tool_calls && m.tool_calls[0];
+      var fn = call && call['function'];
+      cb({ ok: true, tool: fn && typeof fn.name === 'string' ? fn.name : null,
+        arguments: fn && fn.arguments !== undefined ? fn.arguments : null,
+        content: m && m.content || null });
+    });
   });
 }
 

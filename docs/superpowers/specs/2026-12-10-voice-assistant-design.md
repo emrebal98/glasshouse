@@ -153,3 +153,22 @@ TV-RESEARCH.md (the findings above), TV-CHANGES.md (`voiceconductor` stopped
 while enabled; audio sent to the configured endpoints), the dashboard doc for
 the tab, IMPLEMENTATION.md (the session), `deploy.sh` `FILES` for the new
 files.
+
+## Addendum: channels and what is on screen (approved 2026-12-10)
+
+- **Channel tools.** `channel` takes a number ("5") or a name ("TRT 1"),
+  matched against Glasshouse Home's `channelList` (number first, then name,
+  case and spacing ignored) and tuned with `apiadapter/tv/openChannel`, which
+  also brings Live TV to the front. `channelStep` up/down runs the `channel`
+  control (CH+/CH-). The model is given up to 150 channels as
+  `number = name`. Without channels neither tool is offered. A channel not on
+  the list is not tuned.
+- **What is on screen.** Each command's system prompt names what is in front:
+  the Home screen, Live TV with the channel from one
+  `apiadapter/tv/getCurrentChannel` read, an input, or an app's title. A vague
+  request ("next", "go back", a bare number) is read for that screen: channels
+  in Live TV, playback in an app. A request naming an app, input or channel is
+  always followed as said.
+- **Not doing:** opening a film or episode inside an app (the owner declined
+  sending titles to LG's catalogue), the programme guide, several commands at
+  once.

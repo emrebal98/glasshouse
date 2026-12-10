@@ -49,7 +49,7 @@ var MEDIA_KEYS = ['play', 'pause', 'stop', 'fastForward', 'rewind'];
  * switchable: the input ids doControl('input') takes (tvweb passes them); the
  * TV's other inputs are not offered, as they could not be switched to.
  */
-function tools(apps, inputs, switchable) {
+function tools(apps, inputs, switchable, channels) {
   var appIds = [], appNames = [], inputIds = [], inputNames = [], k;
   for (var i = 0; i < apps.length; i++) {
     appIds.push(apps[i].id);
@@ -77,18 +77,78 @@ function tools(apps, inputs, switchable) {
     tool('screenOff', 'Turn only the screen off; sound keeps playing.'),
     tool('sleepTimer', 'Turn the TV off after some minutes; 0 cancels.', { minutes: { type: 'integer' } }, ['minutes']),
     tool('say', 'Answer in one short sentence when no other tool fits.', { text: { type: 'string' } }, ['text'])
+  ].concat(channelTools(channels));
+}
+
+// Up to CHANNELS_NAMED channels are listed to the model; any on the list can be tuned by number.
+var CHANNELS_NAMED = 150;
+function channelTools(channels) {
+  if (!channels || !channels.length) return [];
+  var named = [];
+  for (var i = 0; i < channels.length && named.length < CHANNELS_NAMED; i++) {
+    if (channels[i] && channels[i].number) named.push(channels[i].number + ' = ' + channels[i].name);
+  }
+  return [
+    tool('channel', 'Tune Live TV to a channel, by its number or name. Channels: ' + named.join(', '),
+      { channel: { type: 'string' } }, ['channel']),
+    tool('channelStep', 'Go to the next (up) or previous (down) channel in Live TV.',
+      { direction: { type: 'string', 'enum': ['up', 'down'] } }, ['direction'])
   ];
 }
+
+// For matching a spoken channel name: lower case, Turkish dotted and dotless i alike, letters and digits only.
+function plain(s) {
+  return String(s).replace(/İ/g, 'i').replace(/I/g, 'i').toLowerCase().replace(/ı/g, 'i').replace(/[^0-9a-zà-ÿğş]+/g, '');
+}
+
+// The channel asked for: by number, else by name, else the one channel whose name starts so.
+function findChannel(channels, asked) {
+  if (!channels || (typeof asked !== 'string' && !isNumber(asked))) return null;
+  var said = String(asked).trim(), i;
+  if (!said) return null;
+  if (/^\d+$/.test(said)) {
+    for (i = 0; i < channels.length; i++) if (/^\d+$/.test(channels[i].number) && Number(channels[i].number) === Number(said)) return channels[i];
+  }
+  for (i = 0; i < channels.length; i++) if (channels[i].number === said) return channels[i];
+  var want = plain(said), starts = [];
+  if (!want) return null;
+  for (i = 0; i < channels.length; i++) {
+    var name = plain(channels[i].name);
+    if (name === want) return channels[i];
+    if (name.indexOf(want) === 0) starts.push(channels[i]);
+  }
+  return starts.length === 1 ? starts[0] : null;
+}
+
+/*
+ * What is in front, as the prompt names it. fg: the app id (null for Home);
+ * channel: {number, name} while Live TV is; inputs: {hdmi2: 'PlayStation'}.
+ */
+function screen(fg, apps, channel, inputs) {
+  if (!fg) return 'the Home screen';
+  if (fg === LIVE_TV) return 'Live TV' + (channel && channel.number ? ', channel ' + channel.number + (channel.name ? ' ' + channel.name : '') : '');
+  var hdmi = /^com\.webos\.app\.hdmi(\d)$/.exec(fg);
+  if (hdmi) {
+    var named = inputs && typeof inputs['hdmi' + hdmi[1]] === 'string' ? inputs['hdmi' + hdmi[1]] : 'HDMI ' + hdmi[1];
+    return 'the TV input ' + named;
+  }
+  for (var i = 0; apps && i < apps.length; i++) if (apps[i] && apps[i].id === fg && apps[i].title) return 'the app ' + apps[i].title;
+  return 'the app ' + fg;
+}
+var LIVE_TV = 'com.webos.app.livetv';
 
 // The languages the owner may pick (routes refuses others, and the dashboard's
 // list in assets/ui/voice.js must match), named to the model.
 var LANG_NAMES = { tr: 'Turkish (Türkçe)', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian' };
 
-function prompt(lang) {
+function prompt(lang, onScreen) {
   return 'You control an LG TV. The user spoke one command in ' + (Object.prototype.hasOwnProperty.call(LANG_NAMES, lang) ? LANG_NAMES[lang] : lang) +
     ', often with app names and other words in English. The text comes from speech recognition, so words may be ' +
     'misheard or spelt as they sound: pick what was most likely meant, matching names by sound. ' +
-    'Call exactly one tool. Answer with say, in the same language, only if no other tool fits.';
+    'Call exactly one tool. Answer with say, in the same language, only if no other tool fits.' +
+    (onScreen ? ' On screen now: ' + onScreen + '. Read a vague request for what is on screen: in Live TV "next", ' +
+      '"back" or a bare number mean channels, in an app they mean playback. A request that names an app, input or ' +
+      'channel is followed as said, whatever is on screen.' : '');
 }
 
 var SLEEP_STEPS = [10, 30, 60, 90, 120];
@@ -173,6 +233,10 @@ function toControl(call, ctx) {
       return step ? { action: 'volumeStep', value: step } : null;
     case 'mute': return typeof a.on === 'boolean' ? { action: 'mute', value: a.on } : null;
     case 'media': return MEDIA_KEYS.indexOf(a.key) !== -1 ? { action: 'media', value: a.key } : null;
+    case 'channel':
+      var ch = findChannel(ctx.channels, a.channel);
+      return ch ? { action: 'openChannel', value: ch.id, name: ch.name || ch.number } : null;
+    case 'channelStep': return a.direction === 'up' || a.direction === 'down' ? { action: 'channel', value: a.direction } : null;
     case 'home': return { action: 'rcu', value: 'home' };
     case 'powerOff': return asksPowerOff(ctx.words, ctx.lang) ? { action: 'powerOff', value: null } : null;
     case 'screenOff': return { action: 'screenOff', value: null };
@@ -195,6 +259,7 @@ module.exports = {
   toControl: toControl,
   say: say,
   prompt: prompt,
+  screen: screen,
   clean: clean,
   invented: invented
 };
