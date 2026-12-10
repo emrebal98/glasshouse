@@ -1285,6 +1285,32 @@ What the [Remote](dashboard/remote.md#webos-11) page sums up, button by button:
 * **?:** press and hold are set separately, and it cannot be set to Nothing. A streaming button set to Nothing shows LG's "This function is not supported" notice.
 * **Ivi, Okko, Kinopoisk and LG Shop** are offered under Streaming buttons when LG enables their assignments; they can open an app or input, do nothing, or be As LG has it.
 
+## The voice assistant
+
+The [voice assistant](dashboard/remote.md) answers "Hey LG" with a model of the
+owner's choosing. `lib/voice.js` holds the session, `voice-audio.js` reads the
+microphone's stream and finds speech in it, `voice-text.js` cleans a transcript
+and maps a model's tool call to a control, `voice-api.js` makes the
+speech-to-text and chat requests, and `lib/voicebar.js` installs and shows
+Glasshouse Voice (`com.tvweb.voicebar`), the pill over the picture.
+
+The flow: the wake word is read from the log (`NL_FARVOICE_TRIGGER`, which
+`voiceinput` writes with LG's assistant off, see
+[TV-RESEARCH](development/TV-RESEARCH.md#the-far-field-microphone-and-hey-lg-oled55c34la-webos-1120)).
+`voiceinput/startStreaming` opens its socket, channel 0 of the 5 goes to the
+detector, and the speech goes to curl for transcription, with live partial
+words if the owner asked for them. When the TV's keyboard is up the text is
+typed through `sendText`; otherwise a chat request with tools turns it into a
+Glasshouse control, run through `doControl`.
+
+Stopping LG's voiceconductor while this is on is recorded in
+`config.voice.stoppedConductor`, so Glasshouse restarts it only when it was
+the one that stopped it. A session ends 30 seconds after "Hey LG" whatever
+happens.
+
+The keys are kept in `config.json` (mode 0600), are never sent to the
+browser, and reach curl on its stdin so they do not show in a process list.
+
 ## The input bar
 
 The [input bar](dashboard/inputs.md#glasshouse-input-bar) is a web app of its own,

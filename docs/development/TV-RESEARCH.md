@@ -2329,6 +2329,42 @@ codes 428 (the microphone) and 1117 (Google Assistant), LG's xkb codes 436 and
 webOS 4.10.2 reports 428 for the microphone too. With either set in Remote keys,
 the compositor's filter keeps the press from LG and the device still delivers it.
 
+## The far-field microphone and Hey LG (OLED55C34LA, webOS 11.2.0)
+
+Read in December 2026.
+
+- The built-in far-field microphone is ALSA card 1 `LGSIC`, device 0 `WoV PDM
+  Mic`, held by `voiceinput_sound`, which also holds `SpeakerFeedback`
+  (`pcmC1D1c`) for echo cancellation. `voiceinput_preprocessor`
+  (libKardomePreprocessor, onnxruntime) cleans the audio. The wake engine is
+  Sensory TrulyHandsfree, with the model
+  `/usr/share/voiceinput/triggerThinq/models/snsr/trigger_lge_en-US_v1.2_hi_lg_*.snsr`;
+  Alexa's models are in `triggerAlexa/`.
+- "Hey LG" logs `trigger_thinq [] voiceinput NL_FARVOICE_TRIGGER
+  {"type":"HiLG","pass":"true",...}` to `/var/log/messages`. It does so with
+  `voiceconductor.service` stopped and with LG's voice consent off, and LG's
+  voice window then does not open. With voiceconductor running it logs its own
+  `VOICEFW NL_FARVOICE_TRIGGER` with a score of about 0.61, and LG's result
+  shows as `NL_RESULT_DATA {"user_utterance":...,"main_action":...}`.
+- `luna://com.webos.service.voiceinput/getDevices` lists `internal1`
+  ("preprocessed"), `sound1` (mixInt) and `sound2` (mixExt).
+  `/setting/getActivation` reports thinQ hiLG active and Amazon supported.
+  `com.webos.service.microphone/getMicrophones` is empty, and
+  `voiceconductor/getVoiceUiEvents` closes at once.
+- `voiceinput/startStreaming {"id":"internal1","subscribe":true}` replies with
+  `socketPath: /var/voiceinput/voiceinput_internal1.soc` and then `state:
+  "voice start"`; `stopStreaming {"id":"internal1"}` replies "voice stop". No
+  UI appears. The socket is a unix stream of s16le at 16 kHz in 5 interleaved
+  channels, a steady 160000 bytes/s in 2560-byte packets. Channels 0, 1, 3 and
+  4 are identical; channel 2 is slightly louder (correlation 0.91). The level
+  is low, peaking around 1000 of 32767.
+- The schemas are under `/usr/share/voiceinput/**/schemas`: `startStreaming`
+  takes `id` or `deviceType`, `key`, `socketType` and `subscribe`, and
+  `startStreamingWithTrigger` takes internal devices only. The `voiceinput`
+  binary has WebSocket server strings.
+- Whisper (Groq `whisper-large-v3-turbo`, language `tr`) transcribed channel 0
+  correctly without gain. On silence it invents "Altyazı M.K.".
+
 ## Typing into apps that ignore LG's input method (55UM7290PTD, webOS 4.10.2, Glasshouse 0.132.0)
 
 The dashboard's keyboard box types through `com.webos.service.ime`

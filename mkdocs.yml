@@ -108,6 +108,10 @@ nav:
       - Writing a launcher: development/WRITING-LAUNCHERS.md
       - Translating the dashboards: STRINGS.md
 
+# Plans and specs are not part of the site.
+exclude_docs: |
+  /superpowers/
+
 # Kept until the Homebrew Channel listing is live (webosbrew/apps-repo#261).
 not_in_nav: |
   /install-homebrew-channel.md
