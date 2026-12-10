@@ -1408,6 +1408,8 @@ voice.init({
     cb(id === voicebar.APP ? voiceLastApp : id);
   },
   apps: telemetry.getInstalledApps,
+  // The TV's volume and mute as last reported, to turn it down while listening.
+  sound: function () { return liveState ? liveState.state.snapshot().audio || null : null; },
   // Glasshouse Home's list; a stale one will do rather than waiting on the TV.
   channels: function (cb) { if (glasshouseHome) glasshouseHome.channelList(cb, true); else cb(null); },
   inputs: function () { return telemetry.inputNameMap; },
