@@ -9,6 +9,7 @@
  * this is on. The microphone comes from voiceinput/startStreaming's socket.
  */
 var fs = require('fs');
+var os = require('os');
 var path = require('path');
 var net = require('net');
 var msg = require('./say').msg;
@@ -20,15 +21,23 @@ var TRIGGER = /voiceinput NL_FARVOICE_TRIGGER .*"pass":"true"/;
 var STREAM = { id: 'internal1', subscribe: true };
 var LIVE_EVERY_MS = 1200;
 var LEVEL_EVERY_MS = 80;
+var CONDUCTOR = 'voiceconductor';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var appsFn, inputsFn, openBarFn, tmpDir, messagesPath, pollMs, detectorOpts;
+var appsFn, inputsFn, openBarFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
 var listeners = [];
 var following = false, poll = null, cursor = null;
 var session = null;
+var seq = 0;
 
+/*
+ * opts.tmpDir holds the recordings and the request bodies, so it is made
+ * readable by the server alone (tvweb passes /var/lib/tvweb/voice).
+ * opts.micStartMs is how long voiceinput has to hand over its socket.
+ * opts.onPoll, for tests, is called after each read of the log.
+ */
 function init(opts) {
   config = opts.config;
   lunaFn = opts.luna;
@@ -42,10 +51,25 @@ function init(opts) {
   inputsFn = opts.inputs || function () { return {}; };
   servicesModule = opts.services || null;
   openBarFn = opts.openBar || function () {};
-  tmpDir = opts.tmpDir || '/tmp';
+  writeSettingsFn = opts.writeSettings || function (patch, cb) { cb(null); };
+  onPollFn = opts.onPoll || function () {};
+  tmpDir = opts.tmpDir || path.join(os.tmpdir(), 'tvweb-voice');
   messagesPath = opts.messagesPath || logs.MESSAGES_LOG;
   pollMs = opts.pollMs || 200;
+  micStartMs = opts.micStartMs || 3000;
   detectorOpts = opts.detector || {};
+  privateDir();
+  if (typeof api.init === 'function') api.init({ tmpDir: tmpDir });
+}
+
+// 0700: the recordings are the owner's voice.
+function privateDir() {
+  try {
+    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, 448);
+    else fs.chmodSync(tmpDir, 448);
+  } catch (e) {
+    console.log('voice: ' + tmpDir + ': ' + e.code);
+  }
 }
 
 function settings() { return (config && config.voice) || {}; }
@@ -70,8 +94,12 @@ function watch(fn) {
 function follow(on) {
   if (on && !following) {
     following = true;
-    // From the end: a trigger logged before switching on is not one.
-    try { var st = fs.statSync(messagesPath); cursor = { end: st.size, ino: st.ino }; } catch (e) { cursor = { end: 0, ino: null }; }
+    /*
+     * From the end: a trigger logged before switching on is not one. ino as a
+     * String, as logs.readLines compares it, or the first read would take the
+     * file for another one and read it whole, old triggers and all.
+     */
+    try { var st = fs.statSync(messagesPath); cursor = { end: st.size, ino: String(st.ino) }; } catch (e) { cursor = { end: 0, ino: null }; }
     poll = setInterval(readLog, pollMs);
     if (poll.unref) poll.unref();
   } else if (!on && following) {
@@ -83,48 +111,112 @@ function follow(on) {
 
 function readLog() {
   var r = logs.readLines(messagesPath, cursor.end, cursor.ino, 64 * 1024, true);
-  cursor = { end: r.end, ino: r.ino };
-  if (r.text && TRIGGER.test(r.text)) triggered();
+  if (r) {
+    cursor = { end: r.end, ino: r.ino };
+    if (r.text && TRIGGER.test(r.text)) triggered();
+  }
+  onPollFn();
 }
 
-function start() { apply(); }
+function start() {
+  follow(enabled());
+  if (enabled()) conductor(true);
+}
 
 // Settings changed: follow the log and keep LG's assistant stopped while on.
 function apply() {
   follow(enabled());
-  if (servicesModule && servicesModule.switchHidden) {
-    servicesModule.switchHidden('voiceconductor', enabled(), function (r) {
-      if (r && r.ok === false) console.log('voice: voiceconductor: ' + (r.error || 'not switched'));
+  conductor(enabled());
+  if (!enabled()) cancel();
+}
+
+/*
+ * LG's assistant is stopped while this is on, and started again when it goes
+ * off only if this stopped it: Remote keys stops it too for the AI button,
+ * and the owner may have it off. voice.stoppedConductor records that this
+ * did, across restarts.
+ */
+function conductor(on) {
+  var svc = servicesModule;
+  if (!svc) return;
+  var mine = !!settings().stoppedConductor;
+  if (on) {
+    // Already off: someone else's doing unless the flag says it was this.
+    if (svc.isDisabled(CONDUCTOR) || !svc.available(CONDUCTOR)) return;
+    svc.switchHidden(CONDUCTOR, true, function (r) {
+      if (!r || !r.ok) return console.log('voice: ' + CONDUCTOR + ': ' + (r && r.error || 'not switched'));
+      if (!mine) markConductor(true);
+    });
+  } else if (mine) {
+    svc.switchHidden(CONDUCTOR, false, function (r) {
+      if (!r || !r.ok) console.log('voice: ' + CONDUCTOR + ': ' + (r && r.error || 'not switched'));
+      markConductor(false);
     });
   }
-  if (!enabled()) cancel();
+}
+
+function markConductor(on) {
+  if (config) {
+    config.voice = config.voice || {};
+    if (on) config.voice.stoppedConductor = true;
+    else delete config.voice.stoppedConductor;
+  }
+  writeSettingsFn({ voice: { stoppedConductor: on ? true : undefined } }, function (err) {
+    if (err) console.log('voice: settings: ' + err.message);
+  });
 }
 
 // ---- a session
 
+// Whether a session's callback comes too late: cancelled, failed or done.
+function gone(s) { return s !== session; }
+
 function triggered() {
   if (!enabled() || session) return;
   var dictation = !!keyboardVisibleFn();
-  session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
-    lastLevel: 0, lastLive: 0, livePending: false, ended: false, sub: null, socket: null };
+  var s = session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
+    lastLevel: 0, lastLive: 0, livePending: false, ended: false, sub: null, socket: null, connected: false,
+    watchdog: null };
   if (!dictation) openBarFn();
   emit({ state: 'listening', dictation: dictation });
-  var s = session;
-  s.sub = new Subscription('luna://com.webos.service.voiceinput/startStreaming', STREAM, null, {
-    message: function (m) {
-      if (s !== session || s.socket) return;
-      if (!m || m.returnValue === false) return fail(s, 'mic', m && m.errorText);
-      if (m.socketPath) listen(s, m.socketPath);
-    },
-    error: function () {}
-  });
-  s.sub.start();
+  s.watchdog = setTimeout(function () {
+    s.watchdog = null;
+    if (!gone(s) && !s.ended && !s.connected) fail(s, 'mic', 'no microphone socket');
+  }, micStartMs);
+  try {
+    s.sub = new Subscription('luna://com.webos.service.voiceinput/startStreaming', STREAM, null, {
+      message: function (m) {
+        if (gone(s) || s.ended) return;
+        if (!m || m.returnValue === false) return fail(s, 'mic', m && m.errorText);
+        // One socket a session: a second path is ignored.
+        if (typeof m.socketPath === 'string' && !s.socket) listen(s, m.socketPath);
+      },
+      error: function (e) {
+        if (!gone(s) && !s.ended) fail(s, 'mic', e && e.message);
+      }
+    });
+    s.sub.start();
+  } catch (e) {
+    fail(s, 'mic', e.message);
+  }
 }
 
 function listen(s, socketPath) {
   s.socket = connectFn(socketPath);
-  s.socket.on('data', function (d) { if (s === session && !s.ended) heard(s, d); });
-  s.socket.on('error', function (e) { fail(s, 'mic', e.message); });
+  s.socket.on('connect', function () {
+    s.connected = true;
+    if (s.watchdog) { clearTimeout(s.watchdog); s.watchdog = null; }
+  });
+  s.socket.on('data', function (d) { if (!gone(s) && !s.ended) heard(s, d); });
+  s.socket.on('error', function (e) { if (!gone(s) && !s.ended) fail(s, 'mic', e.message); });
+  // voiceinput closing the stream ends the command as if silence had.
+  function closed() {
+    if (gone(s) || s.ended) return;
+    if (s.detector.speaking()) finish(s, 'closed');
+    else fail(s, 'nospeech');
+  }
+  s.socket.on('end', closed);
+  s.socket.on('close', closed);
 }
 
 function heard(s, d) {
@@ -141,9 +233,21 @@ function heard(s, d) {
   if (settings().liveText && s.detector.speaking() && !s.livePending && now - s.lastLive >= LIVE_EVERY_MS) live(s);
 }
 
+// Each write its own file, so a partial never writes the one the final reads.
 function writeWav(s, cb) {
-  var file = path.join(tmpDir, 'tvweb-voice-' + process.pid + '.wav');
-  fs.writeFile(file, audio.wav(s.chunks), function (err) { cb(err, file); });
+  privateDir();
+  var file = path.join(tmpDir, 'tvweb-voice-' + process.pid + '-' + (++seq) + '-' + Date.now() + '.wav');
+  fs.writeFile(file, audio.wav(s.chunks), { flag: 'wx', mode: 384 }, function (err) {
+    if (err) { fs.unlink(file, function () {}); return cb(err); }
+    cb(null, file);
+  });
+}
+
+function transcribeWav(file, cb) {
+  api.transcribe(sttSettings(), file, function (err, said) {
+    fs.unlink(file, function () {});
+    cb(err, said);
+  });
 }
 
 // What was heard so far, while still listening.
@@ -152,28 +256,37 @@ function live(s) {
   s.lastLive = Date.now();
   writeWav(s, function (err, file) {
     if (err) { s.livePending = false; return; }
-    api.transcribe(sttSettings(), file, function (err2, said) {
+    if (gone(s) || s.ended) { s.livePending = false; return fs.unlink(file, function () {}); }
+    transcribeWav(file, function (err2, said) {
       s.livePending = false;
-      if (s === session && !s.ended && !err2) emit({ state: 'partial', text: text.clean(said) });
+      if (gone(s) || s.ended || err2) return;
+      emit({ state: 'partial', text: text.clean(said) });
     });
   });
 }
 
 function stopStream(s) {
+  if (s.watchdog) { clearTimeout(s.watchdog); s.watchdog = null; }
   if (s.sub) { s.sub.stop(); s.sub = null; }
   if (s.socket) { try { s.socket.destroy(); } catch (e) {} s.socket = null; }
   lunaFn('com.webos.service.voiceinput/stopStreaming', { id: STREAM.id }, function () {});
 }
 
-function finish(s, reason) {
+function endStream(s) {
+  if (s.ended) return;
   s.ended = true;
   stopStream(s);
+}
+
+function finish(s, reason) {
+  endStream(s);
   if (reason === 'nospeech') return fail(s, 'nospeech');
   emit({ state: 'sending' });
   writeWav(s, function (err, file) {
     if (err) return fail(s, 'mic', err.message);
-    api.transcribe(sttSettings(), file, function (err2, said) {
-      if (s !== session) return;
+    if (gone(s)) return fs.unlink(file, function () {});
+    transcribeWav(file, function (err2, said) {
+      if (gone(s)) return;
       if (err2) return fail(s, 'network', err2.message);
       var words = text.clean(said);
       if (text.invented(words)) return fail(s, 'nospeech');
@@ -185,10 +298,11 @@ function finish(s, reason) {
 
 function decide(s, words) {
   foregroundAppFn(function (fg) {
+    if (gone(s)) return;
     var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
     var ctx = { apps: appsFn(), inputs: inputsFn(), foregroundApp: fg };
     api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs), function (err, m) {
-      if (s !== session) return;
+      if (gone(s)) return;
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
       var c = call ? text.toControl(call, ctx) : (m && m.content ? { say: m.content } : null);
@@ -201,7 +315,7 @@ function decide(s, words) {
 
 function run(s, words, c) {
   doControlFn(c.action, c.value, function (r) {
-    if (s !== session) return;
+    if (gone(s)) return;
     if (!r || r.ok === false) return fail(s, 'control', r && r.error);
     done(s, words, null, c);
   });
@@ -212,10 +326,26 @@ function done(s, words, answer, c) {
   session = null;
 }
 
+/*
+ * An error's text for the log: curl's and the service's messages can carry
+ * the endpoint, a header or a key, so those are cut out, and it is capped.
+ */
+function logDetail(detail) {
+  return String(detail)
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '[url]')
+    .replace(/\b(?:bearer|basic)\s+\S+/gi, '[secret]')
+    .replace(/(^|\n)\s*[A-Za-z][A-Za-z0-9-]*:[^\n]*/g, '$1[header]')
+    .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '[secret]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
 function fail(s, reason, detail) {
-  if (s !== session) return;
-  if (!s.ended) { s.ended = true; stopStream(s); }
-  if (detail) console.log('voice: ' + reason + ': ' + detail);
+  if (gone(s)) return;
+  endStream(s);
+  var clean = detail ? logDetail(detail) : '';
+  console.log('voice: ' + reason + (clean ? ': ' + clean : ''));
   emit({ state: 'error', reason: reason, message: errorText(reason) });
   session = null;
 }
@@ -234,7 +364,7 @@ function errorText(reason) {
 function cancel() {
   var s = session;
   if (!s) return;
-  if (!s.ended) { s.ended = true; stopStream(s); }
+  endStream(s);
   session = null;
   emit({ state: 'cancelled' });
 }
@@ -268,5 +398,6 @@ module.exports = {
   cancel: cancel,
   test: test,
   isFollowingLog: function () { return following; },
-  busy: function () { return !!session; }
+  busy: function () { return !!session; },
+  logDetail: logDetail
 };
