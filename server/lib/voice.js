@@ -22,11 +22,14 @@ var STREAM = { id: 'internal1', subscribe: true };
 var LIVE_EVERY_MS = 1200;
 var LEVEL_EVERY_MS = 80;
 var CONDUCTOR = 'voiceconductor';
+// The voice bar's own app (lib/voicebar), never the app "close" means.
+var BAR_APP = 'com.tvweb.voicebar';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var appsFn, inputsFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
+var appsFn, inputsFn, switchableFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
+var availableFn, conductorKeptOffFn;
 var listeners = [];
 var following = false, poll = null, cursor = null;
 var session = null;
@@ -41,6 +44,12 @@ var seq = 0;
  * a callback that never comes cannot keep "Hey LG" busy for good.
  * opts.switched(on) hears each change of the settings: the bar's app is
  * installed while this is on (lib/voicebar).
+ * opts.switchableInputs() lists the input ids doControl('input') takes;
+ * only those are offered to the model.
+ * opts.available() says whether the TV has voiceinput (defaults to the
+ * check below); where it does not, nothing here starts.
+ * opts.conductorKeptOff() says whether Remote keys wants LG's assistant off
+ * (the AI button set), so switching voice off leaves it off.
  * opts.onPoll, for tests, is called after each read of the log.
  */
 function init(opts) {
@@ -54,7 +63,10 @@ function init(opts) {
   foregroundAppFn = opts.foregroundApp || function (cb) { cb(null); };
   appsFn = opts.apps || function () { return []; };
   inputsFn = opts.inputs || function () { return {}; };
+  switchableFn = opts.switchableInputs || function () { return null; };
   servicesModule = opts.services || null;
+  availableFn = opts.available || hasVoiceinput;
+  conductorKeptOffFn = opts.conductorKeptOff || function () { return false; };
   openBarFn = opts.openBar || function () {};
   switchedFn = opts.switched || function () {};
   writeSettingsFn = opts.writeSettings || function (patch, cb) { cb(null); };
@@ -65,11 +77,20 @@ function init(opts) {
   micStartMs = opts.micStartMs || 3000;
   sessionMaxMs = opts.sessionMaxMs || 30000;
   detectorOpts = opts.detector || {};
-  privateDir();
   if (typeof api.init === 'function') api.init({ tmpDir: tmpDir });
 }
 
-// 0700: the recordings are the owner's voice.
+// voiceinput's files, or its service file: checked once, as neither comes or
+// goes while the server runs.
+var VOICEINPUT_PATHS = ['/usr/share/voiceinput', '/usr/share/luna-service2/services.d/com.webos.service.voiceinput.service'];
+var voiceinputFound = null;
+function hasVoiceinput() {
+  if (voiceinputFound === null) voiceinputFound = VOICEINPUT_PATHS.some(function (p) { return fs.existsSync(p); });
+  return voiceinputFound;
+}
+
+// 0700: the recordings are the owner's voice. Made when voice is switched on
+// or a request first needs it, not at every start.
 function privateDir() {
   try {
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, 448);
@@ -80,7 +101,9 @@ function privateDir() {
 }
 
 function settings() { return (config && config.voice) || {}; }
-function enabled() { return !!settings().enabled; }
+function available() { return !!availableFn(); }
+// Switched on, on a TV that has voiceinput.
+function enabled() { return !!settings().enabled && available(); }
 
 // ---- events, for the bar and the dashboard
 
@@ -129,12 +152,15 @@ function readLog() {
 
 function start() {
   follow(enabled());
-  if (enabled()) conductor(true);
+  if (!enabled()) return;
+  privateDir();
+  conductor(true);
 }
 
 // Settings changed: follow the log and keep LG's assistant stopped while on.
 function apply() {
   follow(enabled());
+  if (enabled()) privateDir();
   conductor(enabled());
   if (!enabled()) cancel();
   switchedFn(enabled());
@@ -144,7 +170,8 @@ function apply() {
  * LG's assistant is stopped while this is on, and started again when it goes
  * off only if this stopped it: Remote keys stops it too for the AI button,
  * and the owner may have it off. voice.stoppedConductor records that this
- * did, across restarts.
+ * did, across restarts. With the AI button set in Remote keys, which wants it
+ * off too, going off leaves it off and hands it over: the flag is cleared.
  */
 function conductor(on) {
   var svc = servicesModule;
@@ -159,6 +186,8 @@ function conductor(on) {
       if (!enabled()) return svc.switchHidden(CONDUCTOR, false, conductorLog);
       markConductor(true);
     });
+  } else if (mine && conductorKeptOffFn()) {
+    markConductor(false);
   } else if (mine) {
     svc.switchHidden(CONDUCTOR, false, function (r) {
       // The flag stays until LG's assistant is really back, so a later try still owns it.
@@ -168,6 +197,19 @@ function conductor(on) {
       markConductor(false);
     });
   }
+}
+
+/*
+ * An uninstall: LG's assistant started again if this stopped it, whatever
+ * Remote keys wants, as its own restore runs too. cb(ok).
+ */
+function restoreConductor(cb) {
+  if (!settings().stoppedConductor || !servicesModule) return cb(true);
+  servicesModule.switchHidden(CONDUCTOR, false, function (r) {
+    if (!r || r.ok === false) { conductorLog(r); return cb(false); }
+    markConductor(false);
+    cb(true);
+  });
 }
 
 function conductorLog(r) {
@@ -209,7 +251,7 @@ function triggered() {
     if (!gone(s) && !s.ended && !s.connected) fail(s, 'mic', 'no microphone socket');
   }, micStartMs);
   try {
-    s.sub = new Subscription('luna://com.webos.service.voiceinput/startStreaming', STREAM, null, {
+    s.sub = new Subscription('com.webos.service.voiceinput/startStreaming', STREAM, null, {
       message: function (m) {
         if (gone(s) || s.ended) return;
         if (!m || m.returnValue === false) return fail(s, 'mic', m && m.errorText);
@@ -340,8 +382,9 @@ function decide(s, words) {
   foregroundAppFn(function (fg) {
     if (gone(s)) return;
     var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
-    var ctx = { apps: appsFn(), inputs: inputsFn(), foregroundApp: fg };
-    api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs), function (err, m) {
+    var ctx = { apps: appsFn(), inputs: inputsFn(), switchableInputs: switchableFn(),
+      foregroundApp: fg && fg !== BAR_APP ? fg : null };
+    api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs, ctx.switchableInputs), function (err, m) {
       if (gone(s)) return;
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
@@ -440,8 +483,9 @@ function aiSettings() {
 
 // A sentence through the model, without running it: the dashboard's Test.
 function test(words, cb) {
+  privateDir();
   var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
-  api.chat(aiSettings(), messages, text.tools(appsFn(), inputsFn()), function (err, m) {
+  api.chat(aiSettings(), messages, text.tools(appsFn(), inputsFn(), switchableFn()), function (err, m) {
     // The browser gets the error as the log does: curl's and the service's text can carry keys.
     if (err) return cb({ ok: false, error: logDetail(err.message) });
     var call = m && m.tool_calls && m.tool_calls[0];
@@ -459,6 +503,9 @@ module.exports = {
   watch: watch,
   cancel: cancel,
   test: test,
+  available: available,
+  enabled: enabled,
+  restoreConductor: restoreConductor,
   isFollowingLog: function () { return following; },
   busy: function () { return !!session; },
   logDetail: logDetail

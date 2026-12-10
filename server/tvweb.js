@@ -1199,6 +1199,9 @@ function checkHomebrewChannelApp() {
       // The live owner stops the guard and verifies recovery before any file disappears.
       remoteKeys.restore(function (keys) {
         if (!keys) return console.error('uninstall: remote key restore failed; server kept for retry');
+        // LG's assistant, where the voice assistant stopped it; best effort, as for Quick Access.
+        voice.restoreConductor(function (voiceOk) {
+        if (!voiceOk) console.error('uninstall: LG\'s voice assistant could not be started again');
         forgetHomeAssistant(function () {
           // LG's block list outlives the server, so its entries come off it first.
           servicesModule.releaseBlocked();
@@ -1211,6 +1214,7 @@ function checkHomebrewChannelApp() {
             'cd /var/lib/webosbrew/init.d && rm -f 50-tvweb 20-services.sh 20-tvweb-services; ' +
             'rm -f /var/lib/webosbrew/tvweb-boot.log /var/lib/webosbrew/tvweb-boot.log.old'
           ], { detached: true, stdio: 'ignore' }).unref();
+        });
         });
       });
       });
@@ -1370,9 +1374,16 @@ barPress.init({
 voicebar.init({
   luna: luna,
   app: function (action, cb) { tvApp(action, cb, 'voicebar-app'); },
-  wanted: function () { return !!(CONFIG.voice && CONFIG.voice.enabled); },
+  wanted: function () { return voice.enabled(); },
   on: function () { return !liveState || (liveState.state.snapshot().power || {}).systemOn !== false; },
   locale: clockFormat.qtLocale
+});
+
+// The app in front before the voice bar, should the bar ever be reported as
+// in front: closeApp must close what the owner was watching, not the bar.
+var voiceLastApp = null;
+liveState.state.onChange(function (ev) {
+  if (ev.group === 'application' && ev.key === 'app_id' && ev.value !== voicebar.APP) voiceLastApp = ev.value || null;
 });
 
 voiceApi.init({ clientDirs: fetchLib.clientDirs() });
@@ -1387,10 +1398,16 @@ voice.init({
     var kb = liveState.state.snapshot().keyboard;
     return !!(kb && kb.keyboard_visible === true);
   },
-  foregroundApp: function (cb) { cb((liveState.state.snapshot().application || {}).app || null); },
+  // The full id, as closeByAppId takes it; the snapshot's app is the short one.
+  foregroundApp: function (cb) {
+    var id = (liveState.state.snapshot().application || {}).app_id || null;
+    cb(id === voicebar.APP ? voiceLastApp : id);
+  },
   apps: telemetry.getInstalledApps,
   inputs: function () { return telemetry.inputNameMap; },
+  switchableInputs: function () { return Object.keys(names.INPUTS); },
   services: servicesModule,
+  conductorKeptOff: function () { return remoteKeys.wantsServiceOff('voiceconductor'); },
   openBar: voicebar.open,
   switched: voicebar.switched,
   writeSettings: routes.writeSettings,

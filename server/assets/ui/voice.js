@@ -1,6 +1,7 @@
 // The Remote tab's voice assistant section (lib/voice).
 
-// The languages lib/voice-text names to the model, in their own words.
+// The languages lib/voice-text names to the model (its LANG_NAMES, which the
+// server checks a choice against), in their own words.
 const VOICE_LANGS = [['tr', 'Türkçe'], ['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'], ['it', 'Italiano']];
 let voiceView = null;
 let voiceAiUrlShown = '';   // what the AI address field was filled with, to send it only when changed
@@ -21,7 +22,8 @@ async function voiceRequest(path, body) {
 async function loadVoice() {
   const r = await voiceRequest('/api/voice');
   const box = q('disc-voice');
-  const available = !!(r.ok && r.voice);
+  // Only where the TV has voiceinput: elsewhere neither this nor the Remote tab is shown for it.
+  const available = !!(r.ok && r.voice && r.voice.available);
   if (available !== voiceAvailable) { voiceAvailable = available; showRemoteTab(); }
   if (!available) { box.hidden = true; return; }
   box.hidden = false;
@@ -120,7 +122,7 @@ async function voiceClearKey(part) {
   if (await voicePost({ [part]: { key: '' } }, 'voice-msg')) await loadVoice();
 }
 
-// launch_app {appId: netflix}: the tool and its arguments as the model gave them.
+// launchApp {appId: netflix}: the tool and its arguments as the model gave them.
 function voiceCallText(r) {
   if (!r.tool) return r.content || t('remote.voice.test.none', 'The model chose nothing.');
   let args = r.arguments;

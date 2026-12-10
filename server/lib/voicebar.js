@@ -136,8 +136,9 @@ function start(cb) {
   });
 }
 
-// The voice assistant switched on or off (lib/voice's switched). Off only stops
-// the preloading: the app stays on the TV.
+// The voice assistant switched on or off (lib/voice's switched). Off stops the
+// preloading and closes a preloaded copy, so it does not stay resident; the
+// app stays on the TV.
 function switched(on) {
   if (on) {
     if (installed === true) return poke();
@@ -147,6 +148,7 @@ function switched(on) {
   }
   clearTimeout(timer);
   timer = null;
+  if (running && lunaFn) lunaFn('com.webos.applicationManager/closeByAppId', { id: APP }, function () {});
 }
 
 // The TV switched on: preloaded again.

@@ -183,6 +183,20 @@ step(function (next) {
   }));
 });
 
+// lib/voice asks whether a set key wants LG's assistant off, to leave it off when voice goes off.
+step(function (next) {
+  var had = fs.existsSync(MAP) ? fs.readFileSync(MAP, 'utf8') : null;
+  assert.strictEqual(rk.wantsServiceOff('voiceconductor'), false);
+  fs.writeFileSync(MAP, JSON.stringify({ keys: { ai: 'com.webos.app.hdmi1' } }));
+  assert.strictEqual(rk.wantsServiceOff('voiceconductor'), true);
+  assert.strictEqual(rk.wantsServiceOff('other'), false);
+  fs.writeFileSync(MAP, JSON.stringify({ keys: { red: 'netflix' } }));
+  assert.strictEqual(rk.wantsServiceOff('voiceconductor'), false);
+  if (had === null) fs.unlinkSync(MAP); else fs.writeFileSync(MAP, had);
+  console.log('  \u2713 the AI key set means LG\'s assistant is wanted off');
+  next();
+});
+
 var source = null;
 step(function (next) {
   rk.setRemoteKey('netflix', 'open', 'youtube.leanback.v4', guard(function (s) {

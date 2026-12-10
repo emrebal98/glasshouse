@@ -12,14 +12,18 @@ var waitFor = require('./wait-for').waitFor;
 console.log('Running test-voicebar.js ...');
 
 var wanted = false, installOk = true, installerBusy = false, refreshAnswer = null, preloadOk = true;
-var appCalls = [], launches = [], preloads = 0, preloadAnswers = 0;
-function FakeSub() { this.handlers = {}; }
+var appCalls = [], launches = [], preloads = 0, preloadAnswers = 0, closes = [];
+// luna.js puts luna:// in front itself: a uri given with it never reaches the bus.
+function noScheme(uri) { if (/^luna:\/\//.test(uri)) throw new Error('luna:// given to luna: ' + uri); }
+function FakeSub(uri) { noScheme(uri); this.handlers = {}; }
 FakeSub.prototype.start = function () { sub = this; };
 var sub = null;
 
 voicebar.init({
   luna: function (uri, params, cb) {
+    noScheme(uri);
     var ok = true;
+    if (uri === 'com.webos.applicationManager/closeByAppId') closes.push(params.id);
     if (uri === 'com.webos.applicationManager/launch' && params.preload === 'full') { preloads++; ok = preloadOk; }
     else if (uri === 'com.webos.applicationManager/launch') launches.push(params);
     setImmediate(function () {
@@ -101,10 +105,12 @@ var steps = [
       next();
     }, 'the third launch', 2000);
   },
-  // Switched off: the app stays, and is not preloaded until switched on.
+  // Switched off: a preloaded copy is closed, the app stays, and is not preloaded until switched on.
   function (next) {
+    sub.handlers.message({ running: [{ id: voicebar.APP }] });
     wanted = false;
     voicebar.switched(false);
+    assert.deepEqual(closes, [voicebar.APP], 'the resident copy is closed');
     var before = preloads;
     voicebar.poke();
     sub.handlers.message({ running: [{ id: voicebar.APP }] });
@@ -112,7 +118,8 @@ var steps = [
     setTimeout(function () {
       assert.strictEqual(preloads, before, 'no preload while off');
       assert.deepEqual(appCalls, ['install'], 'the app is not removed');
-      console.log('  \u2713 switched off, the app is kept and not preloaded');
+      assert.deepEqual(closes, [voicebar.APP], 'closed only while running');
+      console.log('  \u2713 switched off, the running copy is closed, the app is kept and not preloaded');
       next();
     }, 30);
   },

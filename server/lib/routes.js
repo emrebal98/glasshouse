@@ -9,6 +9,7 @@ var crypto = require('crypto');
 var http = require('http');
 var say = require('./say');
 var lutSlots = require('./lutslots');
+var voiceText = require('./voice-text');
 var localAddress4 = require('./util').localAddress4;
 var localAddress6 = require('./util').localAddress6;
 var listenDualStack = require('./util').listenDualStack;
@@ -378,7 +379,7 @@ function voiceEvents(req, res) {
 // usesSttKey says when that key is the one the AI gets.
 function voiceView() {
   var v = (config && config.voice) || {}, st = v.stt || {}, ai = v.ai || {};
-  return { enabled: !!v.enabled, liveText: !!v.liveText, lang: v.lang || 'en',
+  return { available: voiceModule.available(), enabled: !!v.enabled, liveText: !!v.liveText, lang: v.lang || 'en',
     stt: { url: st.url || '', model: st.model || '', keySet: !!st.key },
     ai: { url: ai.url || st.url || '', model: ai.model || '', keySet: !!(ai.key || st.key),
       usesSttKey: !ai.key && !!st.key } };
@@ -412,7 +413,7 @@ function mergeVoice(body, cur) {
     next.liveText = live;
   }
   if (body.lang !== undefined) {
-    if (typeof body.lang !== 'string' || !/^[a-z]{2}$/.test(body.lang)) return { error: 'lang' };
+    if (typeof body.lang !== 'string' || voiceText.LANGS.indexOf(body.lang) === -1) return { error: 'lang' };
     next.lang = body.lang;
   }
   var parts = ['stt', 'ai'];
@@ -441,6 +442,9 @@ function mergeVoice(body, cur) {
 function saveVoice(body, cb) {
   var next = mergeVoice(body, config.voice || {});
   if (next.error) return cb({ ok: false, error: msg('srv.voice.invalid', 'Not a valid setting: {field}', { field: next.error }) });
+  if (body.enabled === true && !voiceModule.available()) {
+    return cb({ ok: false, error: msg('srv.voice.unavailable', 'This TV has no voice input for "Hey LG"') });
+  }
   if (next.enabled && !(next.stt.url && next.stt.model && next.ai.model)) {
     return cb({ ok: false, error: msg('srv.voice.incomplete', 'Fill in the addresses and models first') });
   }

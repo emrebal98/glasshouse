@@ -44,15 +44,21 @@ function idProperty(ids) {
 
 var MEDIA_KEYS = ['play', 'pause', 'stop', 'fastForward', 'rewind'];
 
-// The tools, named for what the model is asked and mapped to doControl in toControl.
-function tools(apps, inputs) {
+/*
+ * The tools, named for what the model is asked and mapped to doControl in toControl.
+ * switchable: the input ids doControl('input') takes (tvweb passes them); the
+ * TV's other inputs are not offered, as they could not be switched to.
+ */
+function tools(apps, inputs, switchable) {
   var appIds = [], appNames = [], inputIds = [], inputNames = [], k;
   for (var i = 0; i < apps.length; i++) {
     appIds.push(apps[i].id);
     appNames.push(apps[i].id + ' = ' + apps[i].title);
   }
-  for (k in inputs) { inputIds.push(k); inputNames.push(k + ' = ' + inputs[k]); }
-  if (inputIds.indexOf('livetv') === -1) { inputIds.push('livetv'); inputNames.push('livetv = Live TV'); }
+  for (k in inputs) {
+    if (k !== 'livetv' && knownInput(inputs, k, switchable)) { inputIds.push(k); inputNames.push(k + ' = ' + inputs[k]); }
+  }
+  if (knownInput(inputs, 'livetv', switchable)) { inputIds.push('livetv'); inputNames.push('livetv = ' + (inputs && typeof inputs.livetv === 'string' ? inputs.livetv : 'Live TV')); }
   return [
     tool('launchApp', 'Open an app. Installed: ' + appNames.join(', '),
       { appId: idProperty(appIds) }, ['appId']),
@@ -72,7 +78,9 @@ function tools(apps, inputs) {
   ];
 }
 
-var LANG_NAMES = { tr: 'Turkish (Türkçe)', en: 'English', de: 'German', fr: 'French', es: 'Spanish' };
+// The languages the owner may pick (routes refuses others, and the dashboard's
+// list in assets/ui/voice.js must match), named to the model.
+var LANG_NAMES = { tr: 'Turkish (Türkçe)', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian' };
 
 function prompt(lang) {
   return 'You control an LG TV. The user spoke one command in ' + (Object.prototype.hasOwnProperty.call(LANG_NAMES, lang) ? LANG_NAMES[lang] : lang) +
@@ -98,13 +106,14 @@ function knownApp(apps, id) {
   return false;
 }
 
-function knownInput(inputs, id) {
+function knownInput(inputs, id, switchable) {
+  if (switchable && switchable.indexOf(id) === -1) return false;
   return id === 'livetv' || !!(inputs && Object.prototype.hasOwnProperty.call(inputs, id));
 }
 
 /*
  * The model's tool call as a doControl {action, value}, or {say}; null for
- * none. ctx: {apps: [{id, title}], inputs: {id: name}, foregroundApp}, the
+ * none. ctx: {apps: [{id, title}], inputs: {id: name}, switchableInputs, foregroundApp}, the
  * same lists tools() was given, so an app or input the model made up, or an
  * argument it left out, is no command rather than a guess.
  */
@@ -120,7 +129,7 @@ function toControl(call, ctx) {
       return typeof a.appId === 'string' && knownApp(ctx.apps, a.appId) ? { action: 'launch_app', value: a.appId } : null;
     case 'closeApp': return ctx.foregroundApp ? { action: 'closeApp', value: ctx.foregroundApp } : null;
     case 'input':
-      return typeof a.id === 'string' && knownInput(ctx.inputs, a.id) ? { action: 'input', value: a.id } : null;
+      return typeof a.id === 'string' && knownInput(ctx.inputs, a.id, ctx.switchableInputs) ? { action: 'input', value: a.id } : null;
     case 'volume': return isNumber(a.level) ? { action: 'volume', value: clamp(a.level, 0, 100) } : null;
     case 'volumeStep':
       if (!isNumber(a.delta)) return null;
@@ -144,6 +153,7 @@ function say(value) {
 }
 
 module.exports = {
+  LANGS: Object.keys(LANG_NAMES),
   tools: tools,
   toControl: toControl,
   say: say,

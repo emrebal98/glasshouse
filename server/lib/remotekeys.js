@@ -106,7 +106,9 @@ var HOME_BAR = 'com.tvweb.homebar';
 var HA_BAR = 'com.tvweb.habar';
 var INPUT_BAR_DIR = '/media/developer/apps/usr/palm/applications/' + INPUT_BAR;
 // The voice bar's app (lib/voicebar.js) stays on the TV while the voice
-// assistant is on or off; only an uninstall takes it away.
+// assistant is on or off. Restoring the keys (tvwebctl restore-keys, or
+// an uninstall) removes it too; voicebar.open() installs it again at
+// the next "Hey LG".
 var VOICE_BAR = 'com.tvweb.voicebar';
 var VOICE_BAR_DIR = '/media/developer/apps/usr/palm/applications/' + VOICE_BAR;
 // The separate app earlier Glasshouse Home builds installed, now removed; a key
@@ -1848,6 +1850,15 @@ function applyFilterTableNow(cb, mapOverride) {
   });
 }
 
+// Whether a set key needs LG's service id (a NATIVE_SERVICE_KEYS value) off,
+// so that lib/voice leaves it off when the voice assistant goes off.
+function wantsServiceOff(id) {
+  var map = readMap();
+  return Object.keys(NATIVE_SERVICE_KEYS).some(function (key) {
+    return NATIVE_SERVICE_KEYS[key] === id && Object.prototype.hasOwnProperty.call(map, key);
+  });
+}
+
 /*
  * Switches off each of LG's services a set key needs off, and back on each
  * one Glasshouse switched off that no set key needs now. lg.services records
@@ -3283,6 +3294,7 @@ module.exports = {
   isFollowingLog: function () { return following; },
   RECHECK_MS: RECHECK_MS,
   restore: restore,
+  wantsServiceOff: wantsServiceOff,
   filterSource: filterSource,
   KEYS: KEYS,
   readKeyTable: readKeyTable,

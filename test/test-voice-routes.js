@@ -21,8 +21,9 @@ env.files[CONFIG_FILE] = JSON.stringify({ voice: { stoppedConductor: true } });
 var config = { allowControl: true, token: 'tok', web: { enabled: false },
   voice: { stoppedConductor: true, stt: { key: 'secret-stt' } } };
 
-var applied = 0, cancelled = 0, tested = [], watchers = [];
+var applied = 0, cancelled = 0, tested = [], watchers = [], voiceinputThere = true;
 var voice = {
+  available: function () { return voiceinputThere; },
   apply: function () { applied++; },
   cancel: function () { cancelled++; },
   test: function (words, cb) { tested.push(words); cb({ ok: true, tool: 'volume', arguments: '{}', content: null }); },
@@ -72,6 +73,7 @@ steps([
   function (next) {
     request('GET', '/api/voice?k=tok', undefined, function (code, r) {
       assert.strictEqual(code, 200);
+      assert.strictEqual(r.voice.available, true);
       assert.strictEqual(r.voice.stt.keySet, true);
       assert.strictEqual(r.voice.ai.keySet, true, 'the AI falls back to the transcription key');
       assert.strictEqual(r.voice.ai.usesSttKey, true);
@@ -82,7 +84,8 @@ steps([
     });
   },
   function (next) {
-    var bad = [{ enabled: 'yes' }, { lang: 'english' }, { liveText: 1 }, { stt: { url: 'ftp://x' } },
+    // A language lib/voice-text does not name to the model is refused too.
+    var bad = [{ enabled: 'yes' }, { lang: 'english' }, { lang: 'nl' }, { lang: 'constructor' }, { liveText: 1 }, { stt: { url: 'ftp://x' } },
       { stt: { url: 'http://x/' + new Array(300).join('a') } }, { ai: { model: 'a b' } },
       { stt: { key: 'a\nb' } }, { ai: { key: new Array(302).join('k') } }, { stt: 'x' },
       // A secret in the address would be stored and shown back.
@@ -130,6 +133,27 @@ steps([
         assert.strictEqual(code2, 400, 'on needs the addresses and models');
         console.log('  ✓ an empty key clears, the flag is not accepted, and on needs the settings');
         next();
+      });
+    });
+  },
+  // A TV without voiceinput: said so, and switching on is refused with a reason.
+  function (next) {
+    voiceinputThere = false;
+    var before = applied;
+    request('GET', '/api/voice?k=tok', undefined, function (code, r) {
+      assert.strictEqual(r.voice.available, false);
+      request('POST', '/api/voice?k=tok', good, function (code2, r2) {
+        voiceinputThere = true;
+        assert.strictEqual(code2, 400);
+        assert.strictEqual(r2.ok, false);
+        assert.ok(/voice input/.test(r2.error), r2.error);
+        assert.strictEqual(applied, before);
+        request('POST', '/api/voice?k=tok', { lang: 'it' }, function (code3, r3) {
+          assert.strictEqual(code3, 200, JSON.stringify(r3));
+          assert.strictEqual(r3.voice.lang, 'it');
+          console.log('  \u2713 a TV without voiceinput says so and refuses on; Italian is a language');
+          request('POST', '/api/voice?k=tok', { lang: 'tr' }, function () { next(); });
+        });
       });
     });
   },

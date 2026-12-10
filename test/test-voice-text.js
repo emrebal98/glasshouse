@@ -97,6 +97,26 @@ assert.strictEqual(text.toControl(call('format', {}), ctx), null);
 assert.strictEqual(text.toControl(call('launchApp', { appId: 'netflix' }), {}), null);
 assert.strictEqual(text.toControl(call('closeApp', {}), {}), null);
 
+// Only the inputs doControl takes are offered or run: a TV's AV or component input is not.
+var switchable = ['hdmi1', 'hdmi2', 'hdmi3', 'hdmi4', 'livetv'];
+var tvInputs = { hdmi1: 'PlayStation', av1: 'AV', comp1: 'Component' };
+var offered = text.tools(apps, tvInputs, switchable)[2].function;
+assert.deepEqual(offered.parameters.properties.id['enum'], ['hdmi1', 'livetv']);
+assert.ok(!/av1|comp1/.test(offered.description), offered.description);
+var tvCtx = { apps: apps, inputs: tvInputs, switchableInputs: switchable };
+assert.strictEqual(text.toControl(call('input', { id: 'av1' }), tvCtx), null);
+assert.deepEqual(text.toControl(call('input', { id: 'hdmi1' }), tvCtx), { action: 'input', value: 'hdmi1' });
+assert.strictEqual(text.toControl(call('input', { id: 'hdmi2' }), tvCtx), null, 'not on this TV');
+// Live TV only where doControl takes it.
+assert.deepEqual(text.tools(apps, tvInputs, ['hdmi1'])[2].function.parameters.properties.id['enum'], ['hdmi1']);
+assert.strictEqual(text.toControl(call('input', { id: 'livetv' }), { inputs: tvInputs, switchableInputs: ['hdmi1'] }), null);
+
+// The languages the dashboard offers (assets/ui/voice.js) are the ones named to the model.
+var uiSource = require('fs').readFileSync(require('path').join(__dirname, '../server/assets/ui/voice.js'), 'utf8');
+var uiLangs = JSON.parse(uiSource.match(/const VOICE_LANGS = (\[.*\]);/)[1].replace(/'/g, '"')).map(function (l) { return l[0]; });
+assert.deepEqual(uiLangs.slice().sort(), text.LANGS.slice().sort());
+assert.ok(/Italian/.test(text.prompt('it')));
+
 assert.ok(/Türkçe|Turkish/.test(text.prompt('tr')));
 assert.ok(/constructor/.test(text.prompt('constructor')));
 assert.ok(!/function/.test(text.prompt('constructor')));

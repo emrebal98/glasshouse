@@ -33,8 +33,18 @@ var switches = [];
 var barThrows = false, connectThrows = false, holdForeground = false, holdControl = false;
 // How the fake voiceinput answers startStreaming.
 var subMode = 'normal';
+// luna.js puts luna:// in front of every uri itself: one given with it never reaches the bus.
+var subUris = [], lunaPrefixed = [];
+function noScheme(uri) {
+  if (/^luna:\/\//.test(uri)) { lunaPrefixed.push(uri); throw new Error('luna:// given to luna: ' + uri); }
+}
+process.on('exit', function (code) {
+  if (!code && lunaPrefixed.length) { console.error('luna:// uris: ' + lunaPrefixed.join(', ')); process.exitCode = 1; }
+});
 
 function Sub(uri, payload, appId, handlers) {
+  noScheme(uri);
+  subUris.push(uri);
   if (subMode === 'throw') throw new Error('no luna');
   this.handlers = handlers;
 }
@@ -63,6 +73,7 @@ var conductor = { available: true, disabled: false, switches: [], hold: null, er
 var patches = [];
 var pollWaiters = [];
 
+var voiceinputThere = true, foreground = 'com.webos.app.livetv', keptOff = false;
 var heard = 'Hey LG, kendini kapat.', chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
 function options(messagesPath, extra) {
   var o = {
@@ -72,7 +83,7 @@ function options(messagesPath, extra) {
     micStartMs: 50,
     tmpDir: wavDir,
     onPoll: function () { var w = pollWaiters; pollWaiters = []; w.forEach(function (fn) { fn(); }); },
-    luna: function (uri, params, cb) { lunaCalls.push(uri); setImmediate(function () { cb({ returnValue: true }); }); },
+    luna: function (uri, params, cb) { noScheme(uri); lunaCalls.push(uri); setImmediate(function () { cb({ returnValue: true }); }); },
     subscription: Sub,
     connect: function () {
       if (connectThrows) throw new Error('EACCES');
@@ -99,7 +110,9 @@ function options(messagesPath, extra) {
       if (!holdControl) setImmediate(function () { cb({ ok: true }); });
     },
     keyboardVisible: function () { return keyboardOpen; },
-    foregroundApp: function (cb) { if (!holdForeground) cb('com.webos.app.livetv'); },
+    foregroundApp: function (cb) { if (!holdForeground) cb(foreground); },
+    available: function () { return voiceinputThere; },
+    conductorKeptOff: function () { return keptOff; },
     apps: function () { return [{ id: 'netflix', title: 'Netflix' }]; },
     inputs: function () { return { hdmi1: 'HDMI 1' }; },
     services: {
@@ -130,12 +143,14 @@ function quietLog(fn) {
   return function () { console.log = log; return logged; };
 }
 voice.init(options(LOG));
+// Made when voice first needs it, not at every start.
+assert.ok(!fs.existsSync(wavDir), 'init alone makes no directory');
 voice.watch(function (e) { events.push(e); });
 
 // Level events come every 80 ms; the tests follow the other states.
 function steps() { return events.filter(function (e) { return e.state !== 'level'; }); }
 function states() { return steps().map(function (e) { return e.state; }); }
-function when(test, fn) { (function poll() { if (test()) fn(); else setTimeout(poll, 1); })(); }
+function when(test, fn) { (function poll() { if (test()) fn(); else setImmediate(poll); })(); }
 function afterPoll(fn) { pollWaiters.push(fn); }
 function wavsLeft() { return fs.readdirSync(wavDir).filter(function (f) { return /\.wav$/.test(f); }); }
 function reset() { events = []; controls = []; socket = null; connects = 0; chats = 0; transcribed = []; subMode = 'normal'; }
@@ -178,6 +193,7 @@ tests.push(function () {
   when(function () { return socket; }, function () {
     speak(400, 70); speak(600, 800); speak(900, 70);
     when(function () { return states().indexOf('done') !== -1; }, function () {
+      assert.deepEqual(subUris, ['com.webos.service.voiceinput/startStreaming']);
       assert.deepEqual(controls, [['powerOff', null]]);
       assert.deepEqual(states(), ['listening', 'speech', 'sending', 'done']);
       assert.strictEqual(steps()[3].text, 'kendini kapat.');
@@ -199,6 +215,25 @@ tests.push(function () {
       chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
       assert.deepEqual(controls, [['launch_app', 'netflix']]);
       assert.strictEqual(last().name, 'Netflix');
+      when(function () { return !wavsLeft().length; }, next);
+    });
+  });
+});
+
+// "Close" with the voice bar reported in front: the bar is never what gets closed.
+tests.push(function () {
+  chatCall = { 'function': { name: 'closeApp', arguments: '{}' } };
+  foreground = 'com.tvweb.voicebar';
+  var restore = quietLog();
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket; }, function () {
+    speak(600, 800); speak(900, 70);
+    when(function () { return states().indexOf('error') !== -1 || states().indexOf('done') !== -1; }, function () {
+      restore();
+      chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
+      foreground = 'com.webos.app.livetv';
+      assert.ok(!controls.some(function (c) { return c[0] === 'closeApp'; }), JSON.stringify(controls));
+      assert.ok(lunaCalls.every(function (u) { return u !== 'com.webos.applicationManager/closeByAppId'; }));
       when(function () { return !wavsLeft().length; }, next);
     });
   });
@@ -547,17 +582,60 @@ tests.push(function () {
   });
 });
 
+// Off with Remote keys' AI button set: LG's assistant stays off, and the flag goes, as it is not this one's now.
+tests.push(function () {
+  config.voice.enabled = true;
+  config.voice.stoppedConductor = true;
+  conductor.disabled = true;
+  conductor.switches = [];
+  keptOff = true;
+  var before = patches.length;
+  config.voice.enabled = false;
+  voice.apply();
+  keptOff = false;
+  assert.deepEqual(conductor.switches, []);
+  assert.strictEqual(conductor.disabled, true);
+  assert.strictEqual(config.voice.stoppedConductor, undefined);
+  assert.strictEqual(patches.length, before + 1);
+  assert.strictEqual(patches[before].voice.stoppedConductor, undefined);
+  conductor.disabled = false;
+  next();
+});
+
+// An uninstall starts LG's assistant again where this stopped it, and only then.
+tests.push(function () {
+  conductor.switches = [];
+  voice.restoreConductor(function (ok) {
+    assert.strictEqual(ok, true);
+    assert.deepEqual(conductor.switches, [], 'not stopped by this: left alone');
+    config.voice.stoppedConductor = true;
+    conductor.disabled = true;
+    // Whatever Remote keys wants: its own restore runs too.
+    keptOff = true;
+    voice.restoreConductor(function (ok2) {
+      keptOff = false;
+      assert.strictEqual(ok2, true);
+      assert.deepEqual(conductor.switches, [false]);
+      assert.strictEqual(conductor.disabled, false);
+      assert.strictEqual(config.voice.stoppedConductor, undefined);
+      conductor.answered = 0;
+      next();
+    });
+  });
+});
+
 // Off already (Remote keys' AI button): on and off again leave it off.
 tests.push(function () {
   conductor.disabled = true;
   conductor.switches = [];
+  var before = patches.length;
   config.voice.enabled = true;
   voice.apply();
   config.voice.enabled = false;
   voice.apply();
   assert.deepEqual(conductor.switches, []);
   assert.strictEqual(conductor.disabled, true);
-  assert.strictEqual(patches.length, 2);
+  assert.strictEqual(patches.length, before);
   next();
 });
 
@@ -656,6 +734,24 @@ tests.push(function () {
     conductor.answered = 0;
     next();
   });
+});
+
+// A TV without voiceinput: switched on in the settings, nothing follows the log or stops LG's assistant.
+tests.push(function () {
+  voiceinputThere = false;
+  config.voice.enabled = true;
+  conductor.disabled = false;
+  conductor.switches = [];
+  switches = [];
+  voice.start();
+  voice.apply();
+  assert.ok(!voice.available());
+  assert.ok(!voice.isFollowingLog());
+  assert.deepEqual(conductor.switches, []);
+  assert.deepEqual(switches, [false], 'the bar is not wanted');
+  config.voice.enabled = false;
+  voiceinputThere = true;
+  next();
 });
 
 // No log file yet: polling goes on, and a trigger in it once made is heard.
