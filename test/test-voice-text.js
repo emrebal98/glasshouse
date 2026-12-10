@@ -43,7 +43,7 @@ var inputs = { hdmi1: 'PlayStation', hdmi2: 'HDMI 2' };
 var tools = text.tools(apps, inputs);
 var names = tools.map(function (t) { return t.function.name; });
 assert.deepEqual(names, ['launchApp', 'closeApp', 'input', 'volume', 'volumeStep', 'mute',
-  'media', 'home', 'powerOff', 'screenOff', 'sleepTimer', 'say']);
+  'media', 'home', 'powerOff', 'screenOff', 'sleepTimer', 'say', 'youtubeSearch']);
 assert.deepEqual(tools[0].function.parameters.properties.appId['enum'], ['netflix', 'youtube.leanback.v4']);
 assert.ok(/netflix = Netflix/.test(tools[0].function.description));
 assert.deepEqual(tools[2].function.parameters.properties.id['enum'], ['hdmi1', 'hdmi2', 'livetv']);
@@ -187,6 +187,18 @@ assert.strictEqual(text.toControl(call('channel', { channel: '5' }), { apps: app
 assert.deepEqual(text.toControl(call('channelStep', { direction: 'up' }), chanCtx), { action: 'channel', value: 'up' });
 assert.deepEqual(text.toControl(call('channelStep', { direction: 'down' }), chanCtx), { action: 'channel', value: 'down' });
 assert.strictEqual(text.toControl(call('channelStep', { direction: 'sideways' }), chanCtx), null);
+
+// YouTube's search: offered where YouTube is installed, with a query of some words.
+var ytApps = apps;
+var noYt = [{ id: 'netflix', title: 'Netflix' }];
+assert.strictEqual(text.tools(noYt, inputs).map(function (t) { return t.function.name; }).indexOf('youtubeSearch'), -1, 'no YouTube, no search');
+var ytCtx = { apps: ytApps, inputs: inputs };
+assert.deepEqual(text.toControl(call('youtubeSearch', { query: '  kedi  videoları ' }), ytCtx), { action: 'youtubeSearch', value: 'kedi videoları' });
+assert.strictEqual(text.toControl(call('youtubeSearch', { query: '' }), ytCtx), null);
+assert.strictEqual(text.toControl(call('youtubeSearch', { query: 5 }), ytCtx), null);
+assert.strictEqual(text.toControl(call('youtubeSearch', { query: 'kedi' }), { apps: noYt, inputs: inputs }), null, 'YouTube not installed');
+assert.strictEqual(text.toControl(call('youtubeSearch', { query: new Array(300).join('a') }), ytCtx).value.length, 150);
+assert.ok(/YouTube, a phrase that is not a command is a search/.test(text.prompt('tr', 'the app YouTube')));
 
 // What is on screen, for the prompt.
 assert.strictEqual(text.screen(null, apps), 'the Home screen');

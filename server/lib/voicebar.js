@@ -178,6 +178,7 @@ function words() {
     volume: say.textForLocale('voice.bar.volume', 'Volume {value}', locale),
     volumeUp: say.textForLocale('voice.bar.volumeUp', 'Volume up', locale),
     volumeDown: say.textForLocale('voice.bar.volumeDown', 'Volume down', locale),
+    searching: say.textForLocale('voice.bar.searching', 'Searching for {query}', locale),
     channelUp: say.textForLocale('voice.bar.channelUp', 'Next channel', locale),
     channelDown: say.textForLocale('voice.bar.channelDown', 'Previous channel', locale),
     home: say.textForLocale('voice.bar.home', 'Home', locale),
