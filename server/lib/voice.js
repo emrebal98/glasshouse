@@ -105,7 +105,7 @@ function apply() {
 function triggered() {
   if (!enabled() || session) return;
   var dictation = !!keyboardVisibleFn();
-  session = { dictation: dictation, chunks: [], rest: null, detector: audio.detector(detectorOpts),
+  session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
     lastLevel: 0, lastLive: 0, livePending: false, ended: false, sub: null, socket: null };
   if (!dictation) openBarFn();
   emit({ state: 'listening', dictation: dictation });
@@ -128,11 +128,8 @@ function listen(s, socketPath) {
 }
 
 function heard(s, d) {
-  if (s.rest) { d = Buffer.concat([s.rest, d]); s.rest = null; }
-  var whole = d.length - d.length % audio.FRAME;
-  if (whole < d.length) s.rest = d.slice(whole);
-  if (!whole) return;
-  var mono = audio.firstChannel(d.slice(0, whole));
+  var mono = s.split(d);
+  if (!mono.length) return;
   s.chunks.push(mono);
   var lvl = audio.level(mono);
   var ms = mono.length / 2 / audio.RATE * 1000;

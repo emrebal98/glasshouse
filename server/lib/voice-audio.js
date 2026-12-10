@@ -12,12 +12,26 @@ var CHANNELS = 5;
 var RATE = 16000;
 var FRAME = CHANNELS * 2;
 
-// Channel 0 of every whole frame in buf, as mono s16le.
-function firstChannel(buf) {
-  var count = Math.floor(buf.length / FRAME);
-  var out = allocBuffer(count * 2);
-  for (var i = 0; i < count; i++) out.writeInt16LE(buf.readInt16LE(i * FRAME), i * 2);
-  return out;
+/*
+ * A function that takes the socket's chunks in order and gives channel 0 of
+ * each as mono s16le. A chunk need not end on a frame: the bytes past the last
+ * whole frame are kept and put in front of the next chunk, or every later
+ * sample would come from the wrong channel.
+ */
+function splitter() {
+  var rest = null;
+  return function (chunk) {
+    if (rest) { chunk = Buffer.concat([rest, chunk]); rest = null; }
+    var whole = chunk.length - chunk.length % FRAME;
+    if (whole < chunk.length) {
+      rest = allocBuffer(chunk.length - whole);
+      chunk.copy(rest, 0, whole);
+    }
+    var count = whole / FRAME;
+    var out = allocBuffer(count * 2);
+    for (var i = 0; i < count; i++) out.writeInt16LE(chunk.readInt16LE(i * FRAME), i * 2);
+    return out;
+  };
 }
 
 // Root mean square of mono s16le samples.
@@ -53,17 +67,19 @@ function wav(chunks) {
  * When a command starts and ends, from each chunk's level. Speech is three
  * chunks in a row over the threshold (about 50 ms), so a click is not. Silence
  * on the C3's channel 0 measured 60-90 and speech 300-1100, hence 200.
+ * waitMs counts from the start, maxMs from speech onset, so a command begun
+ * late still gets the whole limit.
  */
 var DETECTOR = { threshold: 200, waitMs: 5000, silenceMs: 800, maxMs: 10000, onsetChunks: 3 };
 
 function detector(opts) {
   var o = {};
   for (var k in DETECTOR) o[k] = opts && opts[k] != null ? opts[k] : DETECTOR[k];
-  var elapsed = 0, loudRun = 0, quietMs = 0, speaking = false, done = false;
+  var elapsed = 0, spoken = 0, loudRun = 0, quietMs = 0, speaking = false, done = false;
   return {
     speaking: function () { return speaking; },
     feed: function (lvl, ms) {
-      if (done) return null;
+      if (done || typeof ms !== 'number' || !isFinite(ms)) return null;
       elapsed += ms;
       var loud = lvl >= o.threshold;
       if (!speaking) {
@@ -72,9 +88,10 @@ function detector(opts) {
         if (elapsed >= o.waitMs) { done = true; return { type: 'end', reason: 'nospeech' }; }
         return null;
       }
+      spoken += ms;
       quietMs = loud ? 0 : quietMs + ms;
       if (quietMs >= o.silenceMs) { done = true; return { type: 'end', reason: 'silence' }; }
-      if (elapsed >= o.maxMs) { done = true; return { type: 'end', reason: 'max' }; }
+      if (spoken >= o.maxMs) { done = true; return { type: 'end', reason: 'max' }; }
       return null;
     }
   };
@@ -85,7 +102,7 @@ module.exports = {
   CHANNELS: CHANNELS,
   RATE: RATE,
   FRAME: FRAME,
-  firstChannel: firstChannel,
+  splitter: splitter,
   level: level,
   wav: wav
 };

@@ -1,10 +1,11 @@
 'use strict';
 var assert = require('assert');
 var audio = require('../server/lib/voice-audio');
+var allocBuffer = require('../server/lib/util').allocBuffer;
 
 // Two frames of 5 channels; channel 0 carries 100 then -200.
 function frames(values) {
-  var buf = new Buffer(values.length * audio.CHANNELS * 2);
+  var buf = allocBuffer(values.length * audio.CHANNELS * 2);
   buf.fill(0);
   for (var i = 0; i < values.length; i++) {
     buf.writeInt16LE(values[i], i * audio.CHANNELS * 2);
@@ -13,17 +14,25 @@ function frames(values) {
   return buf;
 }
 
-var mono = audio.firstChannel(frames([100, -200]));
+var mono = audio.splitter()(frames([100, -200]));
 assert.strictEqual(mono.length, 4);
 assert.strictEqual(mono.readInt16LE(0), 100);
 assert.strictEqual(mono.readInt16LE(2), -200);
 
-// A partial frame is not split: only whole frames are taken.
-var cut = frames([5, 6]).slice(0, audio.CHANNELS * 2 + 3);
-assert.strictEqual(audio.firstChannel(cut).length, 2);
+// A chunk that ends mid-frame: the tail is kept for the next chunk, so
+// every later sample still comes from channel 0.
+var split = audio.splitter();
+var three = frames([5, 6, 8]);
+var a = split(three.slice(0, audio.FRAME + 3));
+var b = split(three.slice(audio.FRAME + 3, 2 * audio.FRAME + 7));
+var c = split(three.slice(2 * audio.FRAME + 7));
+assert.deepEqual([a.length, b.length, c.length], [2, 2, 2]);
+assert.deepEqual([a.readInt16LE(0), b.readInt16LE(0), c.readInt16LE(0)], [5, 6, 8]);
+// Less than a frame in all gives nothing yet.
+assert.strictEqual(audio.splitter()(frames([1]).slice(0, 4)).length, 0);
 
-assert.strictEqual(Math.round(audio.level(audio.firstChannel(frames([300, -300, 300, -300])))), 300);
-assert.strictEqual(audio.level(new Buffer(0)), 0);
+assert.strictEqual(Math.round(audio.level(audio.splitter()(frames([300, -300, 300, -300])))), 300);
+assert.strictEqual(audio.level(allocBuffer(0)), 0);
 
 var wav = audio.wav([mono]);
 assert.strictEqual(wav.length, 44 + 4);
@@ -64,6 +73,21 @@ assert.strictEqual(ev[ev.length - 1].reason, 'nospeech');
 // Talking past the limit: end by max.
 ev = run(repeat(600, 10100));
 assert.strictEqual(ev[ev.length - 1].reason, 'max');
+
+// The limit counts from speech onset: a command begun at 4.9 s gets the full 10 s.
+ev = run(repeat(70, 4900).concat(repeat(600, 9800)));
+assert.deepEqual(ev.map(function (e) { return e.type; }), ['speech']);
+ev = run(repeat(70, 4900).concat(repeat(600, 10200)));
+assert.deepEqual(ev.map(function (e) { return e.type; }), ['speech', 'end']);
+assert.strictEqual(ev[1].reason, 'max');
+
+// A duration that is not a number is ignored, not counted.
+var d = audio.detector({});
+assert.strictEqual(d.feed(70, NaN), null);
+assert.strictEqual(d.feed(70, Infinity), null);
+assert.strictEqual(d.feed(70, undefined), null);
+assert.strictEqual(d.feed(70, 4990), null);
+assert.deepEqual(d.feed(70, 16), { type: 'end', reason: 'nospeech' });
 
 // The threshold is settable.
 ev = run(repeat(300, 2000).concat(repeat(70, 3200)), { threshold: 400 });
