@@ -3,8 +3,9 @@
  * lib/voicebar.js - Glasshouse Voice, the pill at the bottom of the screen
  * that shows what the voice assistant hears and did (assets/voicebar-app/).
  *
- * The app is installed while the voice assistant is on and removed when it is
- * switched off. It is kept preloaded, as the other bars are (lib/homebar.js),
+ * The app is installed once the voice assistant is on and stays on the TV
+ * (removed with Glasshouse, as the other bars are); preloading stops while it
+ * is off. It is kept preloaded, as the other bars are (lib/homebar.js),
  * so "Hey LG" shows the pill without the app's start-up: a launch then only
  * relaunches the loaded copy, which reads the event stream itself.
  *
@@ -18,7 +19,9 @@ var APP = 'com.tvweb.voicebar';
 var AFTER_CLOSE_MS = 1200;
 var AFTER_START_MS = 5000;
 var MAX_FAILURES = 5;
-var afterCloseMs = AFTER_CLOSE_MS, afterStartMs = AFTER_START_MS;
+// While the installer is busy with a package, the app is tried again later.
+var RETRY_MS = 30000;
+var afterCloseMs = AFTER_CLOSE_MS, afterStartMs = AFTER_START_MS, retryMs = RETRY_MS;
 
 var lunaFn = null;
 var appFn = function (action, cb) { cb({ ok: false }); };
@@ -29,7 +32,7 @@ var Subscription = luna.Subscription;
 // null until the installer has been asked, then whether the app is on the TV.
 var installed = null;
 var installing = [];
-var sub = null, running = null, timer = null, failures = 0;
+var sub = null, running = null, timer = null, retryTimer = null, failures = 0;
 
 function schedule(ms) {
   clearTimeout(timer);
@@ -69,24 +72,35 @@ function watchRunning() {
   sub = runningApps.watch(runningChanged, Subscription);
 }
 
-// The app put on the TV, once at a time; cb(ok).
+// Start again once the installer is free.
+function retryLater() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(function () { retryTimer = null; start(); }, retryMs);
+  if (retryTimer.unref) retryTimer.unref();
+}
+
+// The app put on the TV, once at a time; cb(ok, busy). A refusal because the
+// installer is busy says nothing about the app, so installed is left as it was.
 function install(cb) {
   installing.push(cb);
   if (installing.length > 1) return;
   appFn('install', function (r) {
-    installed = !!(r && r.ok);
-    if (!installed) console.log('voicebar: app not installed: ' + ((r && r.error) || 'no answer'));
+    var busy = !!(r && r.busy);
+    var ok = !!(r && r.ok);
+    if (!busy) installed = ok;
+    if (!ok) console.log('voicebar: app not installed: ' + ((r && r.error) || 'no answer'));
     var waiting = installing;
     installing = [];
-    waiting.forEach(function (fn) { fn(installed); });
+    waiting.forEach(function (fn) { fn(ok, busy); });
   });
 }
 
 /*
- * opts: luna (call), app(action, cb) installing, refreshing or removing its
- * app (tvweb's tvApp), wanted() whether the voice assistant is on, on()
- * whether the TV is, locale() the TV's menu locale, Subscription and
- * delaysMs for the tests.
+ * opts: luna (call), app(action, cb) installing or refreshing its app
+ * (tvweb's tvApp; a refusal because the installer is busy carries busy: true),
+ * wanted() whether the voice assistant is on, on() whether the TV is,
+ * locale() the TV's menu locale, Subscription, delaysMs and retryMs for the
+ * tests.
  */
 function init(opts) {
   opts = opts || {};
@@ -97,6 +111,7 @@ function init(opts) {
   if (typeof opts.locale === 'function') localeFn = opts.locale;
   if (opts.Subscription) Subscription = opts.Subscription;
   if (opts.delaysMs) afterCloseMs = afterStartMs = opts.delaysMs;
+  if (opts.retryMs) retryMs = opts.retryMs;
 }
 
 /*
@@ -109,32 +124,35 @@ function start(cb) {
   if (!wantedFn()) return cb();
   appFn('refresh', function (r) {
     if (r && r.installed === false) {
-      return install(function (ok) { if (ok) { watchRunning(); schedule(afterStartMs); } cb(); });
+      return install(function (ok, busy) {
+        if (ok) { watchRunning(); schedule(afterStartMs); } else if (busy) retryLater();
+        cb();
+      });
     }
+    if (r && r.busy) { retryLater(); return cb(); }
     installed = !!(r && r.ok);
     if (installed) { watchRunning(); schedule(afterStartMs); }
     cb();
   });
 }
 
-// The voice assistant switched on or off (lib/voice's switched).
+// The voice assistant switched on or off (lib/voice's switched). Off only stops
+// the preloading: the app stays on the TV.
 function switched(on) {
   if (on) {
     if (installed === true) return poke();
-    return install(function (ok) { if (ok) { failures = 0; watchRunning(); schedule(afterStartMs); } });
+    return install(function (ok, busy) {
+      if (ok) { failures = 0; watchRunning(); schedule(afterStartMs); } else if (busy) retryLater();
+    });
   }
   clearTimeout(timer);
   timer = null;
-  if (installed !== true) return;
-  installed = false;
-  appFn('remove', function (r) {
-    if (r && r.ok === false) console.log('voicebar: app not removed: ' + (r.error || 'no answer'));
-  });
 }
 
 // The TV switched on: preloaded again.
 function poke() {
   if (!wantedFn() || installed !== true) return;
+  failures = 0;
   watchRunning();
   schedule(afterStartMs);
 }
@@ -189,7 +207,13 @@ function open() {
     });
   }
   if (installed === true) return launch();
-  install(function (ok) { if (ok) { watchRunning(); launch(); } });
+  install(function (ok, busy) {
+    if (ok) { watchRunning(); launch(); return; }
+    if (!busy) return;
+    // The installer is busy: an app that may be there is launched anyway, one
+    // known to be missing is installed once the installer is free.
+    if (installed !== false) launch(); else retryLater();
+  });
 }
 
 module.exports = { init: init, start: start, switched: switched, poke: poke, open: open, words: words,

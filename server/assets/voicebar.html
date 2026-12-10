@@ -301,7 +301,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     if (!e || typeof e.state !== 'string' || closing) return;
     quiet();
     switch (e.state) {
-      case 'listening': if (state !== 'listening') listening(); break;
+      // A new session while the last one's result is held: the hold must not close it.
+      case 'listening': clearTimeout(holdTimer); if (state !== 'listening') listening(); break;
       case 'level': level(Number(e.level) || 0); break;
       case 'partial': partial(typeof e.text === 'string' ? e.text : ''); break;
       case 'sending': sending(); break;

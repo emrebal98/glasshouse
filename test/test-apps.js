@@ -119,7 +119,7 @@ test('hideTile rejects protected apps and invalid IDs', function () {
 test('uninstallApp strictly rejects protected applications', function () {
   init({ config: { allowControl: true } });
 
-  ['com.tvweb.dashboard', 'com.tvweb.home', 'com.tvweb.homebar', 'com.tvweb.inputbar'].forEach(function (id) {
+  ['com.tvweb.dashboard', 'com.tvweb.home', 'com.tvweb.homebar', 'com.tvweb.inputbar', 'com.tvweb.voicebar'].forEach(function (id) {
   apps.uninstallApp(id, function (res) {
     assert.strictEqual(res.ok, false);
     assert.ok(res.error.indexOf('Protected') !== -1);

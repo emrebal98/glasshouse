@@ -1410,6 +1410,21 @@ step(function (next) {
   }));
 });
 
+// The voice bar's app is not tied to a key: where it is on the TV, restore() at uninstall takes it away.
+step(function (next) {
+  var realExists = fs.existsSync;
+  fs.existsSync = function (p) {
+    return /applications[\\/]com\.tvweb\.voicebar$/.test(String(p)) ? true : realExists.apply(fs, arguments);
+  };
+  tv.removed = [];
+  rk.restore(guard(function () {
+    fs.existsSync = realExists;
+    assert.ok(tv.removed.indexOf('com.tvweb.voicebar') !== -1, 'restore() removes the voice bar\'s app');
+    console.log('  ✓ the voice bar\'s app is removed by restore() at uninstall');
+    next();
+  }));
+});
+
 // A Brightness key shows its level in the bar's app, so that is put on the TV for it.
 step(function (next) {
   rk.init({ luna: luna, inputNames: { hdmi1: 'HDMI 1', hdmi2: 'Apple TV' }, stateDir: stateDir, filtersDir: filtersDir,

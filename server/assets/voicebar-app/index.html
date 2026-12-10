@@ -42,6 +42,11 @@
     };
     x.send();
   }
+  // Opened again while loaded (the preloaded copy, or one that gave up): probe afresh.
+  document.addEventListener('webOSRelaunch', function () {
+    tries = 0;
+    probe();
+  });
   probe();
 })();
 </script>

@@ -1221,7 +1221,7 @@ function checkHomebrewChannelApp() {
 // appDir: another app the same script installs, Glasshouse Home's.
 function tvApp(action, cb, appDir) {
   if (installer.isWorking()) {
-    return cb({ ok: false, error: msg('srv.install.busy.tvApp', 'an install is in progress; try again when it has finished') });
+    return cb({ ok: false, busy: true, error: msg('srv.install.busy.tvApp', 'an install is in progress; try again when it has finished') });
   }
   var script = assetPath('dashboard-app/install-app.sh');
   if (!script) return cb({ ok: true, supported: false, installed: false });

@@ -684,8 +684,10 @@ function rkDoes(k, kindOf) {
   return `${rkChoiceIcon(k.id, kind, k.opens)}<span translate="no">${esc(k.opens)}</span>`;
 }
 
-// The Remote tab: there where the TV has Quick Access or remote keys to set.
+// The Remote tab: there where the TV has Quick Access or remote keys to set,
+// or the voice assistant to set up (voice.js).
 let remoteAvailable = null;
+let voiceAvailable = false;
 async function loadRemoteAvailable() {
   try {
     const r = await fetch(api('/api/remote/available'), { cache: 'no-store' });
@@ -698,7 +700,8 @@ async function loadRemoteAvailable() {
 }
 
 function showRemoteTab() {
-  const has = appsData ? !!(appsData.quickAccess || appsData.remoteKeys) : remoteAvailable;
+  const keys = appsData ? !!(appsData.quickAccess || appsData.remoteKeys) : remoteAvailable;
+  const has = voiceAvailable || keys;
   const btn = q('tab-btn-remote');
   if (btn) btn.hidden = !has;
   if (has === false && activeTab === 'remote') showTab('control');

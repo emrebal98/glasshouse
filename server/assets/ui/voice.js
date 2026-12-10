@@ -21,7 +21,9 @@ async function voiceRequest(path, body) {
 async function loadVoice() {
   const r = await voiceRequest('/api/voice');
   const box = q('disc-voice');
-  if (!r.ok || !r.voice) { box.hidden = true; return; }
+  const available = !!(r.ok && r.voice);
+  if (available !== voiceAvailable) { voiceAvailable = available; showRemoteTab(); }
+  if (!available) { box.hidden = true; return; }
   box.hidden = false;
   renderVoice(r.voice, !voiceEdited);
 }
