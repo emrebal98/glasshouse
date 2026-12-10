@@ -2364,6 +2364,13 @@ Read in December 2026.
   binary has WebSocket server strings.
 - Whisper (Groq `whisper-large-v3-turbo`, language `tr`) transcribed channel 0
   correctly without gain. On silence it invents "Altyazı M.K.".
+- With `voiceconductor` stopped, `lginput2` still logs each press of the
+  MR23's microphone button as `NL_BUTTON_CLICK
+  {"remote_type":"LGE MR23","button_type":"KEY_VOICE"}`. YouTube's own
+  microphone button then says the voice service is not answering.
+- `applicationManager/launch` of `youtube.leanback.v4` with `contentTarget`
+  `https://www.youtube.com/tv?launch=voice&vq=<words>` opens YouTube's results
+  for the words; `https://www.youtube.com/tv#/search?q=<words>` showed nothing.
 
 ## Typing into apps that ignore LG's input method (55UM7290PTD, webOS 4.10.2, Glasshouse 0.132.0)
 

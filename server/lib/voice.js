@@ -17,7 +17,9 @@ var logs = require('./logs');
 var audio = require('./voice-audio');
 var text = require('./voice-text');
 
-var TRIGGER = /voiceinput NL_FARVOICE_TRIGGER .*"pass":"true"/;
+// "Hey LG", or the remote's microphone button (an MR23 on a C3, webOS 11.2),
+// which reaches no one while LG's assistant is stopped.
+var TRIGGER = /voiceinput NL_FARVOICE_TRIGGER .*"pass":"true"|lginput2 NL_BUTTON_CLICK .*"button_type":"KEY_VOICE"/;
 var STREAM = { id: 'internal1', subscribe: true };
 // Of speech: a first partial sooner had about 50 ms of it, and Whisper made
 // one up ("Altyazı M.K.").
@@ -484,11 +486,14 @@ function decide(s, words) {
 
 function run(s, words, c) {
   // Tuning is not a control: openChannel tunes, and brings Live TV to the front.
+  // YouTube opens a search with launch=voice&vq=, as LG's voice search has it.
   var act = c.action === 'openChannel' ? function (cb) {
-    lunaFn('com.webos.service.apiadapter/tv/openChannel', { channelId: c.value }, function (r) {
-      cb({ ok: !!(r && r.returnValue), error: r && r.errorText });
-    });
+    lunaFn('com.webos.service.apiadapter/tv/openChannel', { channelId: c.value }, answered(cb));
+  } : c.action === 'youtubeSearch' ? function (cb) {
+    lunaFn('com.webos.applicationManager/launch', { id: 'youtube.leanback.v4',
+      params: { contentTarget: 'https://www.youtube.com/tv?launch=voice&vq=' + encodeURIComponent(c.value) } }, answered(cb));
   } : function (cb) { doControlFn(c.action, c.value, cb); };
+  function answered(cb) { return function (r) { cb({ ok: !!(r && r.returnValue), error: r && r.errorText }); }; }
   act(function (r) {
     if (gone(s)) return;
     if (!r || r.ok === false) return fail(s, 'control', r && r.error);
@@ -505,6 +510,7 @@ function done(s, words, answer, c) {
 // What the bar names after "Opening" or "Switching to": the app's or input's title.
 function nameOf(c) {
   if (c.action === 'openChannel') return c.name || null;
+  if (c.action === 'youtubeSearch') return c.value;
   var i, apps = appsFn() || [], inputs = inputsFn() || {};
   if (c.action === 'launch_app') {
     for (i = 0; i < apps.length; i++) if (apps[i] && apps[i].id === c.value) return apps[i].title || null;

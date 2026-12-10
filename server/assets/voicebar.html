@@ -133,7 +133,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   var ENGLISH = {
     listening: 'Listening…', sending: 'Thinking…', done: 'Done',
     opening: 'Opening {name}', switching: 'Switching to {name}', liveTv: 'Live TV', closing: 'Closing the app',
-    volume: 'Volume {value}', volumeUp: 'Volume up', volumeDown: 'Volume down', channelUp: 'Next channel', channelDown: 'Previous channel', home: 'Home', muted: 'Sound off', unmuted: 'Sound on',
+    volume: 'Volume {value}', volumeUp: 'Volume up', volumeDown: 'Volume down', searching: 'Searching for {query}', channelUp: 'Next channel', channelDown: 'Previous channel', home: 'Home', muted: 'Sound off', unmuted: 'Sound on',
     play: 'Playing', pause: 'Paused', stop: 'Stopped', fastForward: 'Fast forward', rewind: 'Rewind',
     powerOff: 'Turning off', screenOff: 'Screen off', sleepOff: 'Sleep timer off', sleep: 'Turning off in {minutes} min',
     nospeech: 'Did not hear anything', network: 'Could not reach the voice service', unknown: 'Did not understand',
@@ -267,6 +267,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     switch (e.action) {
       case 'launch_app': return word('opening', { name: e.name || v });
       case 'input': return word('switching', { name: e.name || (v === 'livetv' ? word('liveTv') : v) });
+      case 'youtubeSearch': return word('searching', { query: e.name || v });
       case 'openChannel': return word('switching', { name: e.name || v });
       case 'channel': return word(v === 'down' ? 'channelDown' : 'channelUp');
       case 'closeApp': return word('closing');

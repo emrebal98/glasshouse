@@ -77,7 +77,18 @@ function tools(apps, inputs, switchable, channels) {
     tool('screenOff', 'Turn only the screen off; sound keeps playing.'),
     tool('sleepTimer', 'Turn the TV off after some minutes; 0 cancels.', { minutes: { type: 'integer' } }, ['minutes']),
     tool('say', 'Answer in one short sentence when no other tool fits.', { text: { type: 'string' } }, ['text'])
-  ].concat(channelTools(channels));
+  ].concat(searchTools(apps), channelTools(channels));
+}
+
+var YOUTUBE = 'youtube.leanback.v4';
+function hasApp(apps, id) {
+  for (var i = 0; apps && i < apps.length; i++) if (apps[i] && apps[i].id === id) return true;
+  return false;
+}
+function searchTools(apps) {
+  if (!hasApp(apps, YOUTUBE)) return [];
+  return [tool('youtubeSearch', 'Search YouTube for videos and show the results ("YouTube\'da kedi videoları ara"). ' +
+    'In YouTube, a phrase that is not a command is a search.', { query: { type: 'string' } }, ['query'])];
 }
 
 // Up to CHANNELS_NAMED channels are listed to the model; any on the list can be tuned by number.
@@ -147,7 +158,7 @@ function prompt(lang, onScreen) {
     'misheard or spelt as they sound: pick what was most likely meant, matching names by sound. ' +
     'Call exactly one tool. Answer with say, in the same language, only if no other tool fits.' +
     (onScreen ? ' On screen now: ' + onScreen + '. Read a vague request for what is on screen: in Live TV "next", ' +
-      '"back" or a bare number mean channels, in an app they mean playback. A request that names an app, input or ' +
+      '"back" or a bare number mean channels, in an app they mean playback; in YouTube, a phrase that is not a command is a search. A request that names an app, input or ' +
       'channel is followed as said, whatever is on screen.' : '');
 }
 
@@ -236,6 +247,9 @@ function toControl(call, ctx) {
     case 'channel':
       var ch = findChannel(ctx.channels, a.channel);
       return ch ? { action: 'openChannel', value: ch.id, name: ch.name || ch.number } : null;
+    case 'youtubeSearch':
+      var query = typeof a.query === 'string' ? a.query.replace(/\s+/g, ' ').trim().slice(0, 150) : '';
+      return query && hasApp(ctx.apps, YOUTUBE) ? { action: 'youtubeSearch', value: query } : null;
     case 'channelStep': return a.direction === 'up' || a.direction === 'down' ? { action: 'channel', value: a.direction } : null;
     case 'home': return { action: 'rcu', value: 'home' };
     case 'powerOff': return asksPowerOff(ctx.words, ctx.lang) ? { action: 'powerOff', value: null } : null;

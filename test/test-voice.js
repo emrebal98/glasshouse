@@ -14,6 +14,9 @@ try { fs.mkdirSync(dir); } catch (e) {}
 var LOG = path.join(dir, 'messages');
 var TRIGGER = '2026-12-09T22:03:41Z [1.0] user.info trigger_thinq [] voiceinput NL_FARVOICE_TRIGGER ' +
   '{"power_state":"active","type":"HiLG","pass":"true","text":"hiLG"}\n';
+// The remote's microphone button, as an MR23 logs it on a C3 (webOS 11.2).
+var MIC_KEY = '2026-12-10T15:43:04.383051Z [51059.348547620] user.info lginput2 [] lginput2 NL_BUTTON_CLICK ' +
+  '{"remote_type":"LGE MR23","button_type":"KEY_VOICE"}\n';
 // A trigger logged before the server started is not one.
 fs.writeFileSync(LOG, 'old line\n' + TRIGGER + TRIGGER);
 
@@ -123,7 +126,7 @@ function options(messagesPath, extra) {
     foregroundApp: function (cb) { if (!holdForeground) cb(foreground); },
     available: function () { return voiceinputThere; },
     conductorKeptOff: function () { return keptOff; },
-    apps: function () { return [{ id: 'netflix', title: 'Netflix' }]; },
+    apps: function () { return [{ id: 'netflix', title: 'Netflix' }, { id: 'youtube.leanback.v4', title: 'YouTube' }]; },
     inputs: function () { return { hdmi1: 'HDMI 1' }; },
     services: {
       available: function () { return conductor.available; },
@@ -268,6 +271,41 @@ tests.push(function () {
           });
         });
       });
+    });
+  });
+});
+
+// The microphone button starts a session as "Hey LG" does; other buttons do not.
+tests.push(function () {
+  fs.appendFileSync(LOG, MIC_KEY.replace('KEY_VOICE', 'KEY_OK'));
+  setTimeout(function () {
+    assert.ok(!voice.busy(), 'another button');
+    fs.appendFileSync(LOG, MIC_KEY);
+    when(function () { return socket; }, function () {
+      speak(400, 70); speak(600, 800); speak(900, 70);
+      when(function () { return states().indexOf('done') !== -1; }, function () {
+        assert.deepEqual(controls, [['powerOff', null]]);
+        when(function () { return !wavsLeft().length; }, next);
+      });
+    });
+  }, 30);
+});
+
+// YouTube's search, opened with the words as LG's own voice search does.
+tests.push(function () {
+  chatCall = { 'function': { name: 'youtubeSearch', arguments: '{"query":"kedi videoları"}' } };
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket; }, function () {
+    speak(400, 70); speak(600, 800); speak(900, 70);
+    when(function () { return states().indexOf('done') !== -1; }, function () {
+      var at = lunaCalls.lastIndexOf('com.webos.applicationManager/launch');
+      assert.ok(at !== -1, lunaCalls.join());
+      assert.deepEqual(lunaParams[at], { id: 'youtube.leanback.v4',
+        params: { contentTarget: 'https://www.youtube.com/tv?launch=voice&vq=kedi%20videolar%C4%B1' } });
+      assert.strictEqual(steps()[3].action, 'youtubeSearch');
+      assert.strictEqual(steps()[3].name, 'kedi videoları');
+      chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
+      when(function () { return !wavsLeft().length; }, next);
     });
   });
 });
