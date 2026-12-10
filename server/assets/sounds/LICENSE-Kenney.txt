@@ -3,3 +3,5 @@ click.wav (click5.wav) and rollover.wav (rollover2.wav) are from "UI SFX Set"
 
 License: Creative Commons Zero, CC0
 http://creativecommons.org/publicdomain/zero/1.0/
+
+chime.wav is not Kenney's: two sine notes (G5, D6) synthesised for Glasshouse.

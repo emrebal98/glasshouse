@@ -109,6 +109,8 @@ With **Answer "Hey LG"** on, Glasshouse takes over from LG's assistant: say "Hey
 
 Audio goes only to the two addresses set here, and only after "Hey LG". Any service with OpenAI's API works. The defaults are Groq's, whose free tier is enough for a TV: make a key at [console.groq.com](https://console.groq.com) and paste it into the first **Key**. The AI model uses the speech-to-text address and key unless it has its own. Keys are kept on the TV in plain text and never shown again; **Clear** removes one. **Language** is the one you speak.
 
+**Sound when listening starts** plays a chime (or Home's click or rollover) as the bar opens; ▶ plays it here. **TV sound while listening** lowers the TV to a quarter of its volume, or mutes it, so you are heard over it, and sets it back before the command runs. A volume of 4 or less is left alone.
+
 **Try a command** sends a typed sentence to the AI model and shows what it would do, such as `launchApp {appId: netflix}`, without doing it.
 
 While **Answer "Hey LG"** is on, LG's own voice assistant (the remote's microphone button and voice search) is off. With the on-screen keyboard up, what you say is typed into the field instead of run as a command. The voice assistant was tried on an OLED55C34LA with webOS 11.2.0, and is shown only on TVs that have LG's voice input.

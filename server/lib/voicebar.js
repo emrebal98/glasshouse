@@ -202,10 +202,11 @@ function words() {
 }
 
 // "Hey LG": the pill shown, installed first if it was not.
-function open() {
+// sound: the chime the bar plays as it opens (lib/voice's choice), or 'off'.
+function open(sound) {
   if (!lunaFn) return;
   function launch() {
-    lunaFn('com.webos.applicationManager/launch', { id: APP, params: { voice: Date.now(), words: words() } }, function (r) {
+    lunaFn('com.webos.applicationManager/launch', { id: APP, params: { voice: Date.now(), words: words(), sound: sound || 'off' } }, function (r) {
       if (!r || r.returnValue === false) {
         console.log('voicebar: launch refused: ' + ((r && (r.errorText || r.errorCode)) || 'no answer'));
       }

@@ -32,7 +32,7 @@ var BAR_APP = 'com.tvweb.voicebar';
 var LIVE_TV = 'com.webos.app.livetv';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var channelsFn, appsFn, inputsFn, switchableFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
+var soundFn, duckAfterMs, channelsFn, appsFn, inputsFn, switchableFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
 var availableFn, conductorKeptOffFn;
@@ -74,6 +74,8 @@ function init(opts) {
   availableFn = opts.available || hasVoiceinput;
   conductorKeptOffFn = opts.conductorKeptOff || function () { return false; };
   channelsFn = opts.channels || function (cb) { cb(null); };
+  soundFn = opts.sound || function () { return null; };
+  duckAfterMs = opts.duckAfterMs || DUCK_AFTER_MS;
   openBarFn = opts.openBar || function () {};
   switchedFn = opts.switched || function () {};
   writeSettingsFn = opts.writeSettings || function (patch, cb) { cb(null); };
@@ -239,20 +241,59 @@ function markConductor(on) {
 // Whether a session's callback comes too late: cancelled, failed or done.
 function gone(s) { return s !== session; }
 
+// As routes.js shows them: a chime and a lowered sound unless chosen otherwise.
+var SOUNDS = ['off', 'chime', 'click', 'rollover'];
+var DUCKS = ['off', 'lower', 'mute'];
+function chosen(list, value, fallback) { return list.indexOf(value) !== -1 ? value : fallback; }
+
+/*
+ * The TV's sound while listening: lowered to a quarter or muted, after the
+ * chime has played (it is about 0.4 s), and set back as listening ends, before
+ * the command runs. A level of 4 or less is left as it is, and so is an
+ * external output that gives no level.
+ */
+var DUCK_AFTER_MS = 450;
+var DUCK_QUIET = 4;
+function duck(s) {
+  var mode = chosen(DUCKS, settings().duck, 'lower'), now = soundFn() || {};
+  if (mode === 'mute' && now.muted === false) {
+    s.ducked = { muted: true };
+    return doControlFn('mute', true, function () {});
+  }
+  if (mode === 'lower' && now.muted !== true && typeof now.volume === 'number' && now.volume > DUCK_QUIET) {
+    s.ducked = { volume: now.volume };
+    doControlFn('volume', Math.round(now.volume / 4), function () {});
+  }
+}
+function unduck(s) {
+  if (s.duckTimer) { clearTimeout(s.duckTimer); s.duckTimer = null; }
+  var was = s.ducked;
+  s.ducked = null;
+  if (!was) return;
+  if (was.muted) doControlFn('mute', false, function () {});
+  else doControlFn('volume', was.volume, function () {});
+}
+
 function triggered() {
   if (!enabled() || session) return;
   var dictation = !!keyboardVisibleFn();
   var s = session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
     lastLevel: 0, spokenMs: 0, liveAtMs: 0, livePending: false, ended: false, sub: null, socket: null, connected: false,
-    watchdog: null, quiet: null, deadline: null };
+    watchdog: null, quiet: null, deadline: null, duckTimer: null, ducked: null };
   s.deadline = setTimeout(function () {
     s.deadline = null;
     if (!gone(s)) fail(s, 'timeout');
   }, sessionMaxMs);
+  var sound = chosen(SOUNDS, settings().sound, 'chime');
+  // The bar plays the chime: it is launched now, before its event stream is up.
   if (!dictation) {
-    try { openBarFn(); } catch (e) { return fail(s, 'mic', e.message); }
+    try { openBarFn(sound); } catch (e) { return fail(s, 'mic', e.message); }
   }
-  emit({ state: 'listening', dictation: dictation });
+  emit({ state: 'listening', dictation: dictation, sound: sound });
+  s.duckTimer = setTimeout(function () {
+    s.duckTimer = null;
+    if (!gone(s) && !s.ended) duck(s);
+  }, duckAfterMs);
   s.watchdog = setTimeout(function () {
     s.watchdog = null;
     if (!gone(s) && !s.ended && !s.connected) fail(s, 'mic', 'no microphone socket');
@@ -375,6 +416,7 @@ function endStream(s) {
   if (s.ended) return;
   s.ended = true;
   stopStream(s);
+  unduck(s);
 }
 
 function finish(s, reason) {

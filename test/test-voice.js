@@ -26,6 +26,7 @@ process.on('exit', function () {
 
 var config = { allowControl: true, voice: { enabled: true, liveText: false, lang: 'tr',
   stt: { url: 'https://x/v1', model: 'w', key: 'k' }, ai: { url: 'https://x/v1', model: 'm', key: 'k' } } };
+var tvSound = null, barSounds = [];
 var lunaParams = [], lastChat = null, channelList = null, lunaAnswers = {};
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
 var chats = 0, transcribed = [], sizes = [], holdTranscribe = null, chatError = null, chatContent;
@@ -140,8 +141,10 @@ function options(messagesPath, extra) {
       }
     },
     writeSettings: function (patch, cb) { patches.push(JSON.parse(JSON.stringify(patch))); cb(null); },
-    openBar: function () { if (barThrows) throw new Error('no app manager'); barLaunches++; },
-    switched: function (on) { switches.push(on); }
+    openBar: function (sound) { if (barThrows) throw new Error('no app manager'); barLaunches++; barSounds.push(sound); },
+    switched: function (on) { switches.push(on); },
+    sound: function () { return tvSound; },
+    duckAfterMs: 1
   };
   for (var k in extra || {}) o[k] = extra[k];
   return o;
@@ -210,6 +213,61 @@ tests.push(function () {
       assert.strictEqual(barLaunches, 1);
       assert.ok(lunaCalls.indexOf('com.webos.service.voiceinput/stopStreaming') !== -1);
       when(function () { return !wavsLeft().length; }, next);
+    });
+  });
+});
+
+// While listening the TV's sound is lowered to a quarter, and set back before
+// the command runs, so "volume 20" is not undone. The chime is named to the bar.
+tests.push(function () {
+  tvSound = { volume: 40, muted: false };
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket && controls.length === 1; }, function () {
+    assert.deepEqual(controls, [['volume', 10]]);
+    assert.strictEqual(events[0].state, 'listening');
+    assert.strictEqual(events[0].sound, 'chime');
+    assert.strictEqual(barSounds[barSounds.length - 1], 'chime');
+    speak(400, 70); speak(600, 800); speak(900, 70);
+    when(function () { return states().indexOf('done') !== -1; }, function () {
+      assert.deepEqual(controls, [['volume', 10], ['volume', 40], ['powerOff', null]]);
+      // Muting: only a sound that was on, and unmuted again; a quiet TV is left alone.
+      config.voice.duck = 'mute';
+      config.voice.sound = 'off';
+      reset();
+      when(function () { return !voice.busy(); }, function () {
+        fs.appendFileSync(LOG, TRIGGER);
+        when(function () { return socket && controls.length === 1; }, function () {
+          assert.deepEqual(controls, [['mute', true]]);
+          assert.strictEqual(events[0].sound, 'off');
+          voice.cancel();
+          assert.deepEqual(controls, [['mute', true], ['mute', false]]);
+          tvSound = { volume: 3, muted: false };
+          config.voice.duck = 'lower';
+          reset();
+          fs.appendFileSync(LOG, TRIGGER);
+          when(function () { return socket; }, function () {
+            setTimeout(function () {
+              voice.cancel();
+              assert.deepEqual(controls, [], 'volume 3 is quiet enough');
+              tvSound = { volume: 40, muted: true };
+              config.voice.duck = 'mute';
+              reset();
+              fs.appendFileSync(LOG, TRIGGER);
+              when(function () { return socket; }, function () {
+                setTimeout(function () {
+                  voice.cancel();
+                  assert.deepEqual(controls, [], 'already muted');
+                  tvSound = null;
+                  delete config.voice.duck;
+                  delete config.voice.sound;
+                  reset();
+                  when(function () { return !wavsLeft().length; }, next);
+                }, 20);
+              });
+            }, 20);
+          });
+        });
+      });
     });
   });
 });

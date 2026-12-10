@@ -380,6 +380,7 @@ function voiceEvents(req, res) {
 function voiceView() {
   var v = (config && config.voice) || {}, st = v.stt || {}, ai = v.ai || {};
   return { available: voiceModule.available(), enabled: !!v.enabled, liveText: !!v.liveText, lang: v.lang || 'en',
+    sound: VOICE_SOUNDS.indexOf(v.sound) !== -1 ? v.sound : 'chime', duck: VOICE_DUCKS.indexOf(v.duck) !== -1 ? v.duck : 'lower',
     stt: { url: st.url || '', model: st.model || '', keySet: !!st.key },
     ai: { url: ai.url || st.url || '', model: ai.model || '', keySet: !!(ai.key || st.key),
       usesSttKey: !ai.key && !!st.key } };
@@ -392,6 +393,10 @@ function validVoiceUrl(url) {
     /^https?:\/\/[^\s\x00-\x1f\x7f\/?#@]+(?:\/[^\s\x00-\x1f\x7f?#]*)?$/i.test(url));
 }
 
+// The sound as listening starts (assets/sounds), and the TV's own sound meanwhile.
+var VOICE_SOUNDS = ['off', 'chime', 'click', 'rollover'];
+var VOICE_DUCKS = ['off', 'lower', 'mute'];
+
 function validVoiceKey(key) {
   return key.length <= 300 && !/[\x00-\x1f\x7f]/.test(key);
 }
@@ -402,7 +407,17 @@ function validVoiceKey(key) {
  * Returns the new settings, or { error }.
  */
 function mergeVoice(body, cur) {
-  var next = { enabled: !!cur.enabled, liveText: !!cur.liveText, lang: cur.lang || 'en', stt: {}, ai: {} };
+  var next = { enabled: !!cur.enabled, liveText: !!cur.liveText, lang: cur.lang || 'en',
+    sound: VOICE_SOUNDS.indexOf(cur.sound) !== -1 ? cur.sound : 'chime', duck: VOICE_DUCKS.indexOf(cur.duck) !== -1 ? cur.duck : 'lower',
+    stt: {}, ai: {} };
+  if (body.sound !== undefined) {
+    if (VOICE_SOUNDS.indexOf(body.sound) === -1) return { error: 'sound' };
+    next.sound = body.sound;
+  }
+  if (body.duck !== undefined) {
+    if (VOICE_DUCKS.indexOf(body.duck) === -1) return { error: 'duck' };
+    next.duck = body.duck;
+  }
   var live = body.liveText;
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') return { error: 'enabled' };
@@ -2285,6 +2300,14 @@ function handleRequest(req, res) {
   if (pathname === '/api/audio/soundbar/events') return soundbarEvents(req, res);
 
   if (pathname === '/api/voice/events' && voiceModule) return voiceEvents(req, res);
+  // The start sounds, for the voice bar and the dashboard's preview.
+  if (pathname === '/api/voice/sound' && voiceModule) {
+    var soundName = String(u.query && u.query.name || '');
+    if (soundName === 'off' || VOICE_SOUNDS.indexOf(soundName) === -1) return send(res, 404, JSON.stringify({ ok: false, error: 'no sound' }));
+    return sendIconFile(req, res, path.join(__dirname, '..', 'assets', 'sounds', soundName + '.wav'), function (status, error) {
+      send(res, status, JSON.stringify({ ok: false, error: error }));
+    }, 'audio/wav');
+  }
   if (pathname === '/api/voice' && voiceModule) {
     if (req.method === 'GET') return send(res, 200, JSON.stringify({ ok: true, voice: voiceView() }));
     if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));

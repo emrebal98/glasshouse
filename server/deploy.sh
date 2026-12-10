@@ -87,7 +87,7 @@ assets/fonts/Outfit.ttf assets/fonts/Onest.ttf assets/fonts/Manrope.ttf \
 assets/fonts/Outfit-Light.ttf assets/fonts/Outfit-Regular.ttf \
 assets/fonts/Manrope-Regular.ttf assets/fonts/Manrope-SemiBold.ttf \
 assets/fonts/OFL-Outfit.txt assets/fonts/OFL-Onest.txt assets/fonts/OFL-Manrope.txt \
-assets/sounds/click.wav assets/sounds/rollover.wav assets/sounds/LICENSE-Kenney.txt \
+assets/sounds/chime.wav assets/sounds/click.wav assets/sounds/rollover.wav assets/sounds/LICENSE-Kenney.txt \
 assets/screensaver-previews/ambient.jpg assets/screensaver-previews/art.jpg assets/screensaver-previews/bokeh.jpg \
 assets/screensaver-previews/clock.jpg assets/screensaver-previews/currents.jpg assets/screensaver-previews/filament.jpg \
 assets/screensaver-previews/fireworks.jpg assets/screensaver-previews/ha-display.jpg assets/screensaver-previews/harmonograph.jpg \

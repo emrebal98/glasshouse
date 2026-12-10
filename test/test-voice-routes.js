@@ -53,7 +53,8 @@ function request(method, url, jsonBody, done, headers, remote) {
     setHeader: function () {},
     end: function (chunk) {
       if (chunk) res.body += chunk;
-      done(res.statusCode, res.body ? JSON.parse(res.body) : null);
+      // A sound comes back as a WAV, not JSON.
+      done(res.statusCode, res.body && res.body.slice(0, 4) !== 'RIFF' ? JSON.parse(res.body) : null);
     }
   };
   routes.handleRequest(req, res);
@@ -85,7 +86,7 @@ steps([
   },
   function (next) {
     // A language lib/voice-text does not name to the model is refused too.
-    var bad = [{ enabled: 'yes' }, { lang: 'english' }, { lang: 'nl' }, { lang: 'constructor' }, { liveText: 1 }, { stt: { url: 'ftp://x' } },
+    var bad = [{ enabled: 'yes' }, { lang: 'english' }, { lang: 'nl' }, { lang: 'constructor' }, { liveText: 1 }, { sound: 'own' }, { sound: 1 }, { duck: 'quiet' }, { duck: true }, { stt: { url: 'ftp://x' } },
       { stt: { url: 'http://x/' + new Array(300).join('a') } }, { ai: { model: 'a b' } },
       { stt: { key: 'a\nb' } }, { ai: { key: new Array(302).join('k') } }, { stt: 'x' },
       // A secret in the address would be stored and shown back.
@@ -204,6 +205,32 @@ steps([
           assert.strictEqual(r3.voice.liveText, true);
           console.log('  ✓ an address may hold @ in its path, __proto__ and live change nothing');
           next();
+        });
+      });
+    });
+  },
+  function (next) {
+    // The start sound and what happens to the TV's sound while listening.
+    request('GET', '/api/voice?k=tok', undefined, function (code, r) {
+      assert.strictEqual(r.voice.sound, 'chime', 'a chime unless chosen otherwise');
+      assert.strictEqual(r.voice.duck, 'lower');
+      request('POST', '/api/voice?k=tok', { sound: 'rollover', duck: 'mute' }, function (code2, r2) {
+        assert.strictEqual(code2, 200, JSON.stringify(r2));
+        assert.strictEqual(r2.voice.sound, 'rollover');
+        assert.strictEqual(r2.voice.duck, 'mute');
+        assert.strictEqual(config.voice.sound, 'rollover');
+        request('POST', '/api/voice?k=tok', { liveText: true }, function (code3, r3) {
+          assert.strictEqual(r3.voice.sound, 'rollover', 'kept when another field is saved');
+          request('GET', '/api/voice/sound?k=tok&name=chime', undefined, function (code4) {
+            assert.strictEqual(code4, 200);
+            request('GET', '/api/voice/sound?k=tok&name=..%2Fui.html', undefined, function (code5) {
+              assert.strictEqual(code5, 404);
+              request('POST', '/api/voice?k=tok', { sound: 'chime', duck: 'lower' }, function () {
+                console.log('  ✓ the start sound and ducking are chosen, kept and served');
+                next();
+              });
+            });
+          });
         });
       });
     });

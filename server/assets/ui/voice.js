@@ -35,6 +35,9 @@ function renderVoice(v, fillFields) {
   q('voice-summary').textContent = v.enabled ? t('common.on', 'On') : t('common.off', 'Off');
   updateToggle('voice-enabled', { cls: v.enabled ? 'good' : 'idle', label: v.enabled ? t('common.on', 'On') : t('common.off', 'Off') });
   updateToggle('voice-livetext', { cls: v.liveText ? 'good' : 'idle', label: v.liveText ? t('common.on', 'On') : t('common.off', 'Off') });
+  q('voice-sound-sel').value = v.sound;
+  q('voice-sound-play').disabled = v.sound === 'off';
+  q('voice-duck-sel').value = v.duck;
 
   const sel = q('voice-lang');
   const langs = VOICE_LANGS.some(l => l[0] === v.lang) ? VOICE_LANGS : VOICE_LANGS.concat([[v.lang, v.lang]]);
@@ -92,6 +95,23 @@ async function voiceToggle(field) {
   const ok = await voicePost({ [field]: !voiceView[field] }, 'voice-toggle-msg');
   btn.disabled = false;
   if (ok) await loadVoice();
+}
+
+// The start sound or the TV's sound while listening, saved as chosen.
+async function voiceChoose(field, value) {
+  if (!voiceView) return;
+  const ok = await voicePost({ [field]: value }, 'voice-toggle-msg');
+  await loadVoice();
+  if (ok && field === 'sound') voiceSoundPlay();
+}
+
+let voiceSoundPreview = null;
+function voiceSoundPlay() {
+  const name = q('voice-sound-sel').value;
+  if (name === 'off') return;
+  if (voiceSoundPreview) voiceSoundPreview.pause();
+  voiceSoundPreview = new Audio(api('/api/voice/sound?name=' + encodeURIComponent(name)));
+  voiceSoundPreview.play().catch(() => {});
 }
 
 async function voiceSave() {

@@ -1727,6 +1727,32 @@
         </div>
         <div class="prot-status"><button type="button" class="pill pill-toggle idle" id="voice-livetext" onclick="voiceToggle('liveText')">&mdash;</button></div>
       </div>
+      <div class="prot-row">
+        <div class="prot-main">
+          <div class="prot-title" data-t="remote.voice.sound">Sound when listening starts</div>
+          <div class="prot-desc" data-t="remote.voice.sound.desc">Plays as the voice bar opens after &ldquo;Hey LG&rdquo;. Not while typing into a field.</div>
+        </div>
+        <div class="prot-status home-sound-ctl">
+          <button type="button" class="pill idle home-sound-play" id="voice-sound-play" onclick="voiceSoundPlay()" aria-label="Play" data-t-aria-label="home.navSound.play" title="Play" data-t-title="home.navSound.play">&#9654;</button>
+          <select class="pill-sel" id="voice-sound-sel" onchange="voiceChoose('sound', this.value)" aria-label="Sound when listening starts" data-t-aria-label="remote.voice.sound">
+            <option value="off" data-t="home.navSound.off">Off</option>
+            <option value="chime" data-t="remote.voice.sound.chime">Chime</option>
+            <option value="click" data-t="home.navSound.click">Click</option>
+            <option value="rollover" data-t="home.navSound.rollover">Rollover</option>
+          </select>
+        </div>
+      </div>
+      <div class="prot-row">
+        <div class="prot-main">
+          <div class="prot-title" data-t="remote.voice.duck">TV sound while listening</div>
+          <div class="prot-desc" data-t="remote.voice.duck.desc">Turned down so what you say is heard over it, and set back before the command runs.</div>
+        </div>
+        <div class="prot-status"><select class="pill-sel" id="voice-duck-sel" onchange="voiceChoose('duck', this.value)" aria-label="TV sound while listening" data-t-aria-label="remote.voice.duck">
+          <option value="off" data-t="remote.voice.duck.off">Unchanged</option>
+          <option value="lower" data-t="remote.voice.duck.lower">Lowered</option>
+          <option value="mute" data-t="remote.voice.duck.mute">Muted</option>
+        </select></div>
+      </div>
     </div>
     <div class="cfg-msg bad" id="voice-toggle-msg"></div>
     <div class="pv-note" data-t="remote.voice.privacy">Audio goes only to the addresses below, and only after &ldquo;Hey LG&rdquo;. The defaults are Groq&rsquo;s, whose free tier is enough for a TV: make a key at console.groq.com and paste it into both Key fields, or only the first.</div>

@@ -348,8 +348,25 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
 
   // ---- showing and closing ------------------------------------------------
 
+  // The chime as listening starts. A sound that cannot play is skipped.
+  var SOUNDS = { chime: 1, click: 1, rollover: 1 };
+  var chimeAudio = null, chimeName = null;
+  function chime(name) {
+    if (!SOUNDS[name] || !window.Audio) return;
+    try {
+      if (!chimeAudio || chimeName !== name) {
+        chimeAudio = new Audio('/api/voice/sound?name=' + name);
+        chimeName = name;
+      }
+      chimeAudio.currentTime = 0;
+      var played = chimeAudio.play();
+      if (played && played['catch']) played['catch'](function () {});
+    } catch (e) {}
+  }
+
   function show(p) {
     if (p && p.words && typeof p.words === 'object') words = p.words;
+    if (p) chime(p.sound);
     clearTimeout(holdTimer);
     clearTimeout(leaveTimer);
     closing = false;
