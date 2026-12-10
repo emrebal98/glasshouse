@@ -247,7 +247,7 @@ var DUCKS = ['off', 'lower', 'mute'];
 function chosen(list, value, fallback) { return list.indexOf(value) !== -1 ? value : fallback; }
 
 /*
- * The TV's sound while listening: lowered to a quarter or muted, after the
+ * The TV's sound while listening: lowered to half or muted, after the
  * chime has played (it is about 0.4 s), and set back as listening ends, before
  * the command runs. A level of 4 or less is left as it is, and so is an
  * external output that gives no level.
@@ -262,7 +262,7 @@ function duck(s) {
   }
   if (mode === 'lower' && now.muted !== true && typeof now.volume === 'number' && now.volume > DUCK_QUIET) {
     s.ducked = { volume: now.volume };
-    doControlFn('volume', Math.round(now.volume / 4), function () {});
+    doControlFn('volume', Math.round(now.volume / 2), function () {});
   }
 }
 function unduck(s) {
