@@ -28,17 +28,22 @@ var voice = {
   test: function (words, cb) { tested.push(words); cb({ ok: true, tool: 'volume', arguments: '{}', content: null }); },
   watch: function (fn) {
     watchers.push(fn);
-    return function () { watchers.splice(watchers.indexOf(fn), 1); };
+    return function () {
+      var i = watchers.indexOf(fn);
+      if (i !== -1) watchers.splice(i, 1);
+    };
   }
 };
 routes.init({ config: config, configFile: CONFIG_FILE, voice: voice, fromHomebrewChannel: function () { return false; } });
 
-function request(method, url, jsonBody, done) {
+function request(method, url, jsonBody, done, headers, remote) {
   var req = new events.EventEmitter();
   req.url = url;
   req.method = method;
   req.headers = { host: '192.168.1.131:8080', 'content-type': 'application/json' };
-  req.connection = { remoteAddress: '192.168.1.50' };
+  for (var h in headers || {}) req.headers[h] = headers[h];
+  req.connection = { remoteAddress: remote || '192.168.1.50' };
+  req.socket = req.connection;
   req.setEncoding = function () {};
   req.destroy = function () {};
   var res = {
@@ -51,7 +56,8 @@ function request(method, url, jsonBody, done) {
     }
   };
   routes.handleRequest(req, res);
-  if (jsonBody !== undefined) req.emit('data', JSON.stringify(jsonBody));
+  if (typeof jsonBody === 'string') req.emit('data', jsonBody);
+  else if (jsonBody !== undefined) req.emit('data', JSON.stringify(jsonBody));
   req.emit('end');
 }
 
@@ -67,7 +73,8 @@ steps([
     request('GET', '/api/voice?k=tok', undefined, function (code, r) {
       assert.strictEqual(code, 200);
       assert.strictEqual(r.voice.stt.keySet, true);
-      assert.strictEqual(r.voice.ai.keySet, false);
+      assert.strictEqual(r.voice.ai.keySet, true, 'the AI falls back to the transcription key');
+      assert.strictEqual(r.voice.ai.usesSttKey, true);
       assert.ok(JSON.stringify(r).indexOf('secret') === -1, 'no key in the reply');
       assert.ok(JSON.stringify(r).indexOf('stoppedConductor') === -1, 'voice\'s own flag is not shown');
       console.log('  ✓ GET says whether each key is set, never the key');
@@ -77,7 +84,11 @@ steps([
   function (next) {
     var bad = [{ enabled: 'yes' }, { lang: 'english' }, { liveText: 1 }, { stt: { url: 'ftp://x' } },
       { stt: { url: 'http://x/' + new Array(300).join('a') } }, { ai: { model: 'a b' } },
-      { stt: { key: 'a\nb' } }, { ai: { key: new Array(302).join('k') } }, { stt: 'x' }];
+      { stt: { key: 'a\nb' } }, { ai: { key: new Array(302).join('k') } }, { stt: 'x' },
+      // A secret in the address would be stored and shown back.
+      { stt: { url: 'https://api.example/v1?key=sk-123' } }, { ai: { url: 'https://api.example/v1#sk-123' } },
+      { stt: { url: 'https://user:sk-123@api.example/v1' } }, { ai: { url: 'https://sk-123@api.example' } },
+      [good]];
     (function one() {
       var body = bad.shift();
       if (!body) {
@@ -145,6 +156,108 @@ steps([
     });
   },
   function (next) {
+    // A URL with '@' in its path is still an address.
+    request('POST', '/api/voice?k=tok', { stt: { url: 'https://api.example/v1/@models' } }, function (code) {
+      assert.strictEqual(code, 200);
+      // __proto__ is an own key of the parsed body, so it neither sets nor pollutes.
+      request('POST', '/api/voice?k=tok', '{"__proto__": {"enabled": false, "lang": "de", "polluted": 1}}', function (code2, r) {
+        assert.strictEqual(code2, 200, JSON.stringify(r));
+        assert.strictEqual(r.voice.enabled, true);
+        assert.strictEqual(r.voice.lang, 'tr');
+        assert.strictEqual(({}).polluted, undefined);
+        assert.strictEqual(({}).enabled, undefined);
+        // Only liveText sets live text; "live" is not another name for it.
+        assert.strictEqual(r.voice.liveText, true);
+        request('POST', '/api/voice?k=tok', { live: false }, function (code3, r3) {
+          assert.strictEqual(code3, 200);
+          assert.strictEqual(r3.voice.liveText, true);
+          console.log('  ✓ an address may hold @ in its path, __proto__ and live change nothing');
+          next();
+        });
+      });
+    });
+  },
+  function (next) {
+    // No AI address or key of its own: the transcription service's, as voice.js uses them.
+    config.voice.stt = { url: 'https://stt.example/v1', model: 'whisper-1', key: 'secret-stt' };
+    config.voice.ai = { model: 'gpt-4o-mini' };
+    request('GET', '/api/voice?k=tok', undefined, function (code, r) {
+      assert.deepEqual(r.voice.ai, { url: 'https://stt.example/v1', model: 'gpt-4o-mini', keySet: true, usesSttKey: true });
+      config.voice.ai = { url: 'https://ai.example/v1', model: 'gpt-4o-mini', key: 'secret-ai' };
+      request('GET', '/api/voice?k=tok', undefined, function (code2, r2) {
+        assert.deepEqual(r2.voice.ai, { url: 'https://ai.example/v1', model: 'gpt-4o-mini', keySet: true, usesSttKey: false });
+        config.voice.stt = {}; config.voice.ai = {};
+        request('GET', '/api/voice?k=tok', undefined, function (code3, r3) {
+          assert.deepEqual(r3.voice.ai, { url: '', model: '', keySet: false, usesSttKey: false });
+          assert.ok(JSON.stringify(r).indexOf('secret') === -1 && JSON.stringify(r2).indexOf('secret') === -1);
+          console.log('  ✓ the AI\'s address and key fall back to the transcription service\'s');
+          next();
+        });
+      });
+    });
+  },
+  function (next) {
+    var bodies = [{}, { text: '   ' }, { text: 42 }, { text: ['volume up'] }, ['volume up']];
+    tested = [];
+    (function one() {
+      var body = bodies.shift();
+      if (!body) {
+        request('POST', '/api/voice/test?k=tok', { text: '  ' + new Array(400).join('a') + ' ' }, function (code, r) {
+          assert.strictEqual(code, 200, JSON.stringify(r));
+          assert.strictEqual(tested.length, 1);
+          assert.strictEqual(tested[0].length, 300);
+          assert.strictEqual(tested[0].charAt(0), 'a');
+          console.log('  ✓ test takes a non-empty string, trimmed and cut to 300');
+          next();
+        });
+        return;
+      }
+      request('POST', '/api/voice/test?k=tok', body, function (code) {
+        assert.strictEqual(code, 400, JSON.stringify(body));
+        assert.deepEqual(tested, []);
+        one();
+      });
+    })();
+  },
+  function (next) {
+    var c = cancelled;
+    request('POST', '/api/voice/cancel?k=tok', {}, function (code) {
+      assert.strictEqual(code, 415, 'not JSON');
+      request('POST', '/api/voice/cancel?k=tok', {}, function (code2) {
+        assert.strictEqual(code2, 403, 'another site');
+        // The bar, served by the server itself on the TV.
+        request('POST', '/api/voice/cancel', {}, function (code3) {
+          assert.strictEqual(code3, 200);
+          assert.strictEqual(cancelled, c + 1);
+          console.log('  ✓ cancel is guarded like the other POSTs, and the bar on the TV passes');
+          next();
+        }, { host: 'localhost:8080', origin: 'http://localhost:8080' }, '127.0.0.1');
+      }, { origin: 'http://evil.example' });
+    }, { 'content-type': 'text/plain' });
+  },
+  function (next) {
+    var paths = ['/api/voice', '/api/voice/test', '/api/voice/cancel', '/api/voice/events'];
+    (function one() {
+      var p = paths.shift();
+      if (!p) {
+        request('GET', '/api/voice', undefined, function (code, r) {
+          assert.strictEqual(code, 401, 'no token from another address');
+          assert.strictEqual(r.ok, false);
+          request('POST', '/api/voice/cancel', {}, function (code2) {
+            assert.strictEqual(code2, 401);
+            console.log('  ✓ other methods get 405, and no token from the network gets 401');
+            next();
+          });
+        });
+        return;
+      }
+      request(p === '/api/voice/events' ? 'POST' : 'PUT', p + '?k=tok', undefined, function (code) {
+        assert.strictEqual(code, 405, p);
+        one();
+      });
+    })();
+  },
+  function (next) {
     var req = new events.EventEmitter();
     req.url = '/api/voice/events?k=tok'; req.method = 'GET'; req.headers = { host: '192.168.1.131:8080' };
     req.connection = { remoteAddress: '192.168.1.50' };
@@ -154,13 +267,49 @@ steps([
     res.writeHead = function (code, h) { assert.strictEqual(code, 200); assert.strictEqual(h['Content-Type'], 'text/event-stream'); };
     res.write = function (c) { written += c; };
     res.end = function () {};
-    routes.handleRequest(req, res);
-    assert.strictEqual(watchers.length, 1);
-    watchers[0]({ state: 'listening' });
-    assert.ok(written.indexOf('data: {"state":"listening"}\n\n') !== -1, written);
-    res.emit('close');
+    var setI = setInterval, clearI = clearInterval, heartbeat = null, cleared = [];
+    setInterval = function (fn, ms) { heartbeat = setI(fn, ms); return heartbeat; };
+    clearInterval = function (h) { cleared.push(h); return clearI(h); };
+    try {
+      routes.handleRequest(req, res);
+      assert.strictEqual(watchers.length, 1);
+      watchers[0]({ state: 'listening' });
+      assert.ok(written.indexOf('data: {"state":"listening"}\n\n') !== -1, written);
+      res.emit('close');
+    } finally {
+      setInterval = setI; clearInterval = clearI;
+    }
     assert.strictEqual(watchers.length, 0, 'dropped when the client goes');
+    assert.ok(heartbeat && cleared.indexOf(heartbeat) !== -1, 'the heartbeat is stopped');
     console.log('  ✓ events stream to the client and stop when it closes');
+    next();
+  },
+  function (next) {
+    function open() {
+      var req = new events.EventEmitter();
+      req.url = '/api/voice/events?k=tok'; req.method = 'GET'; req.headers = { host: '192.168.1.131:8080' };
+      req.connection = { remoteAddress: '192.168.1.50' };
+      var res = new events.EventEmitter();
+      res.writable = true; res.finished = false; res.code = null;
+      res.writeHead = function (code) { res.code = code; };
+      res.setHeader = function () {};
+      res.write = function () {};
+      res.end = function () {};
+      routes.handleRequest(req, res);
+      return res;
+    }
+    var open8 = [];
+    for (var i = 0; i < 8; i++) open8.push(open());
+    assert.strictEqual(watchers.length, 8);
+    var ninth = open();
+    assert.strictEqual(ninth.code, 503, 'a ninth stream is refused');
+    assert.strictEqual(watchers.length, 8);
+    open8[0].emit('close');
+    var again = open();
+    assert.strictEqual(again.code, 200, 'a closed stream frees its place');
+    open8.slice(1).concat([again]).forEach(function (r) { r.emit('close'); });
+    assert.strictEqual(watchers.length, 0);
+    console.log('  ✓ at most 8 event streams at once');
     next();
   },
   function () {

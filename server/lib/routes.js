@@ -334,15 +334,22 @@ function soundbarEvents(req, res) {
   if (closed) unsubscribe();
 }
 
+// The bar and a few dashboards: each stream holds a socket open on the TV.
+var VOICE_STREAMS_MAX = 8;
+var voiceStreams = 0;
+
 // The voice assistant's events as they happen, for the bar and the dashboard.
 function voiceEvents(req, res) {
   if (req.method !== 'GET') return send(res, 405, JSON.stringify({ ok: false }));
+  if (voiceStreams >= VOICE_STREAMS_MAX) return send(res, 503, JSON.stringify({ ok: false, error: 'too many streams' }));
+  voiceStreams++;
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store',
     'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
   var closed = false, heartbeat, unsubscribe;
   function cleanup() {
     if (closed) return;
     closed = true;
+    voiceStreams--;
     clearInterval(heartbeat);
     if (unsubscribe) unsubscribe();
   }
@@ -366,16 +373,22 @@ function voiceEvents(req, res) {
 }
 
 // The settings with each key replaced by whether it is set. stoppedConductor
-// is voice's own bookkeeping and is not shown.
+// is voice's own bookkeeping and is not shown. The AI's address and key fall
+// back to the transcription service's, as voice.js's aiSettings does, and
+// usesSttKey says when that key is the one the AI gets.
 function voiceView() {
   var v = (config && config.voice) || {}, st = v.stt || {}, ai = v.ai || {};
   return { enabled: !!v.enabled, liveText: !!v.liveText, lang: v.lang || 'en',
     stt: { url: st.url || '', model: st.model || '', keySet: !!st.key },
-    ai: { url: ai.url || '', model: ai.model || '', keySet: !!ai.key } };
+    ai: { url: ai.url || st.url || '', model: ai.model || '', keySet: !!(ai.key || st.key),
+      usesSttKey: !ai.key && !!st.key } };
 }
 
+// No user:password@ and no query or fragment: a key typed into the address
+// would otherwise be stored and shown back on the dashboard.
 function validVoiceUrl(url) {
-  return url === '' || (url.length <= 300 && /^https?:\/\/[^\s\x00-\x1f\x7f]+$/i.test(url));
+  return url === '' || (url.length <= 300 &&
+    /^https?:\/\/[^\s\x00-\x1f\x7f\/?#@]+(?:\/[^\s\x00-\x1f\x7f?#]*)?$/i.test(url));
 }
 
 function validVoiceKey(key) {
@@ -389,7 +402,7 @@ function validVoiceKey(key) {
  */
 function mergeVoice(body, cur) {
   var next = { enabled: !!cur.enabled, liveText: !!cur.liveText, lang: cur.lang || 'en', stt: {}, ai: {} };
-  var live = body.liveText !== undefined ? body.liveText : body.live;
+  var live = body.liveText;
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') return { error: 'enabled' };
     next.enabled = body.enabled;
@@ -2273,6 +2286,7 @@ function handleRequest(req, res) {
     if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
     if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
     return readJsonBody(req, res, function (body) {
+      if (Array.isArray(body)) return send(res, 400, JSON.stringify({ ok: false, error: 'malformed JSON' }));
       saveVoice(body, function (r) { send(res, r.ok ? 200 : 400, JSON.stringify(r)); });
     });
   }
@@ -2280,12 +2294,15 @@ function handleRequest(req, res) {
     if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
     if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
     return readJsonBody(req, res, function (body) {
-      voiceModule.test(String(body.text || '').slice(0, 300), function (r) { send(res, 200, JSON.stringify(r)); });
+      var words = typeof body.text === 'string' ? body.text.trim().slice(0, 300) : '';
+      if (!words) return send(res, 400, JSON.stringify({ ok: false, error: msg('srv.voice.noText', 'Type a sentence to test') }));
+      voiceModule.test(words, function (r) { send(res, 200, JSON.stringify(r)); });
     });
   }
   if (pathname === '/api/voice/cancel' && voiceModule) {
     if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
     if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    if (!postGuard(req, res, 'application/json', false)) return;
     voiceModule.cancel();
     return send(res, 200, JSON.stringify({ ok: true }));
   }
