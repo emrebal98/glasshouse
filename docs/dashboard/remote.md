@@ -1,10 +1,11 @@
 # Remote
 
-The **Remote** tab, `/?tab=remote`, sets what the remote's buttons do, and the Magic Remote's pointer. It has three parts:
+The **Remote** tab, `/?tab=remote`, sets what the remote's buttons do, and the Magic Remote's pointer. It has four parts:
 
 * **Quick Access:** what holding a number key opens.
 * **Remote keys:** what the other buttons do, such as the streaming buttons, the color keys and the channel keys.
 * **Pointer:** the Magic Remote pointer's speed and size.
+* **Voice assistant:** commands spoken after "Hey LG", answered by Glasshouse.
 
 The tab is left out on a TV that has neither.
 
@@ -101,6 +102,14 @@ Glasshouse puts its own filter first in the TV's key handling, so a button it ha
 ## Pointer
 
 **Pointer speed** (Slow, Normal or Fast) and **Pointer size** (Small, Medium or Large) are the two settings in LG's own Pointer options menu, changed here the same way. A change applies at once and lasts across restarts. A setting the TV does not have, or keeps but does not show in its own menu, is left out, and so is the section when neither is there.
+
+## Voice assistant
+
+With **Answer "Hey LG"** on, Glasshouse takes over from LG's assistant: say "Hey LG" and a command, such as "open Netflix", "HDMI 2" or "volume 20". A speech-to-text service writes down what you said, and an AI model picks what the TV does. A bar over the picture shows the words and the result. **Live text while speaking** shows the words as they are heard, at the cost of more requests to the speech-to-text service.
+
+Audio goes only to the two addresses set here, and only after "Hey LG". Any service with OpenAI's API works. The defaults are Groq's, whose free tier is enough for a TV: make a key at [console.groq.com](https://console.groq.com) and paste it into the first **Key**. The AI model uses the speech-to-text address and key unless it has its own. Keys are kept on the TV in plain text and never shown again; **Clear** removes one. **Language** is the one you speak.
+
+**Try a command** sends a typed sentence to the AI model and shows what it would do, such as `launch_app {appId: netflix}`, without doing it.
 
 ## webOS 11
 

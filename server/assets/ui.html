@@ -1709,6 +1709,84 @@
     <div id="apps-rk-list"></div>
   </details>
 
+  <details class="pv-d" id="disc-voice" hidden>
+    <summary><span data-t="remote.voice.title">Voice assistant</span> <span class="cur" id="voice-summary"></span></summary>
+    <div class="pv-sub" data-t="remote.voice.desc">Say &ldquo;Hey LG&rdquo; and a command, such as &ldquo;open Netflix&rdquo; or &ldquo;volume 20&rdquo;. A speech-to-text service writes it down and an AI model picks what the TV does.</div>
+    <div class="prot-table">
+      <div class="prot-row">
+        <div class="prot-main">
+          <div class="prot-title" data-t="remote.voice.enable">Answer &ldquo;Hey LG&rdquo;</div>
+          <div class="prot-desc" data-t="remote.voice.enable.desc">Glasshouse listens after LG&rsquo;s wake word, in place of LG&rsquo;s own assistant.</div>
+        </div>
+        <div class="prot-status"><button type="button" class="pill pill-toggle idle" id="voice-enabled" onclick="voiceToggle('enabled')">&mdash;</button></div>
+      </div>
+      <div class="prot-row">
+        <div class="prot-main">
+          <div class="prot-title" data-t="remote.voice.liveText">Live text while speaking</div>
+          <div class="prot-desc" data-t="remote.voice.liveText.desc">Shows the words on the voice bar as they are heard. Each update is another request to the speech-to-text service.</div>
+        </div>
+        <div class="prot-status"><button type="button" class="pill pill-toggle idle" id="voice-livetext" onclick="voiceToggle('liveText')">&mdash;</button></div>
+      </div>
+    </div>
+    <div class="cfg-msg bad" id="voice-toggle-msg"></div>
+    <div class="pv-note" data-t="remote.voice.privacy">Audio goes only to the addresses below, and only after &ldquo;Hey LG&rdquo;. The defaults are Groq&rsquo;s, whose free tier is enough for a TV: make a key at console.groq.com and paste it into both Key fields, or only the first.</div>
+    <div class="cfg-grid">
+      <div class="cfg-f">
+        <label for="voice-lang" data-t="remote.voice.lang">Language</label>
+        <select class="pill-sel" id="voice-lang"></select>
+      </div>
+    </div>
+    <div class="pv-h ha-sub-h" data-t="remote.voice.stt">Speech to text</div>
+    <div class="cfg-grid">
+      <div class="cfg-f">
+        <label for="voice-stt-url" data-t="remote.voice.url">Address</label>
+        <input type="text" id="voice-stt-url" placeholder="https://api.groq.com/openai/v1" translate="no" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="cfg-f">
+        <label for="voice-stt-model" data-t="remote.voice.model">Model</label>
+        <input type="text" id="voice-stt-model" placeholder="whisper-large-v3-turbo" translate="no" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="cfg-f">
+        <label for="voice-stt-key" data-t="remote.voice.key">Key</label>
+        <input type="password" id="voice-stt-key" autocomplete="off" spellcheck="false">
+        <div class="hint"><span id="voice-stt-key-hint"></span> <button type="button" class="pill idle" id="voice-stt-clear" onclick="voiceClearKey('stt')" data-t="remote.voice.key.clear" hidden>Clear</button></div>
+      </div>
+    </div>
+    <div class="pv-h ha-sub-h" data-t="remote.voice.ai">AI model</div>
+    <div class="cfg-grid">
+      <div class="cfg-f">
+        <label for="voice-ai-url" data-t="remote.voice.url">Address</label>
+        <input type="text" id="voice-ai-url" translate="no" autocomplete="off" spellcheck="false">
+        <div class="hint" data-t="remote.voice.ai.url.same">Empty: the speech-to-text address.</div>
+      </div>
+      <div class="cfg-f">
+        <label for="voice-ai-model" data-t="remote.voice.model">Model</label>
+        <input type="text" id="voice-ai-model" placeholder="openai/gpt-oss-120b" translate="no" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="cfg-f">
+        <label for="voice-ai-key" data-t="remote.voice.key">Key</label>
+        <input type="password" id="voice-ai-key" autocomplete="off" spellcheck="false">
+        <div class="hint"><span id="voice-ai-key-hint"></span> <button type="button" class="pill idle" id="voice-ai-clear" onclick="voiceClearKey('ai')" data-t="remote.voice.key.clear" hidden>Clear</button></div>
+      </div>
+    </div>
+    <div class="cfg-save">
+      <button type="button" id="voice-save" onclick="voiceSave()" data-t="remote.voice.save">Save</button>
+      <span class="cfg-msg" id="voice-msg"></span>
+    </div>
+    <div class="pv-h ha-sub-h" data-t="remote.voice.test">Try a command</div>
+    <div class="pv-sub" data-t="remote.voice.test.desc">Sends a typed sentence to the AI model and shows what it would do. The TV does nothing.</div>
+    <div class="cfg-grid">
+      <div class="cfg-f" id="voice-test-field">
+        <label for="voice-test-text" data-t="remote.voice.test.text">Sentence</label>
+        <input type="text" id="voice-test-text" maxlength="300" placeholder="Open Netflix" data-t-placeholder="remote.voice.test.example" autocomplete="off" onkeydown="if (event.key === 'Enter') voiceTest()">
+      </div>
+    </div>
+    <div class="cfg-save">
+      <button type="button" id="voice-test-btn" onclick="voiceTest()" data-t="remote.voice.test.run">Test</button>
+      <span class="cfg-msg" id="voice-test-msg"></span>
+    </div>
+  </details>
+
   <details class="pv-d" id="disc-remote-pointer" open hidden>
     <summary><span data-t="remote.pointer">Pointer</span></summary>
     <div class="pv-sub" data-t="remote.pointer.desc">The Magic Remote&rsquo;s pointer, as LG&rsquo;s own Pointer options menu sets it.</div>
@@ -3504,6 +3582,7 @@
 <script src="/assets/ui/ssh.js"></script>
 <script src="/assets/ui/screentime.js"></script>
 <script src="/assets/ui/apps.js"></script>
+<script src="/assets/ui/voice.js"></script>
 <script src="/assets/ui/install.js"></script>
 <script src="/assets/ui/inputs.js"></script>
 <script src="/assets/ui/ha-picker.js"></script>
