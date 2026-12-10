@@ -49,7 +49,39 @@ function wav(chunks) {
   return Buffer.concat([head, data]);
 }
 
+/*
+ * When a command starts and ends, from each chunk's level. Speech is three
+ * chunks in a row over the threshold (about 50 ms), so a click is not. Silence
+ * on the C3's channel 0 measured 60-90 and speech 300-1100, hence 200.
+ */
+var DETECTOR = { threshold: 200, waitMs: 5000, silenceMs: 800, maxMs: 10000, onsetChunks: 3 };
+
+function detector(opts) {
+  var o = {};
+  for (var k in DETECTOR) o[k] = opts && opts[k] != null ? opts[k] : DETECTOR[k];
+  var elapsed = 0, loudRun = 0, quietMs = 0, speaking = false, done = false;
+  return {
+    speaking: function () { return speaking; },
+    feed: function (lvl, ms) {
+      if (done) return null;
+      elapsed += ms;
+      var loud = lvl >= o.threshold;
+      if (!speaking) {
+        loudRun = loud ? loudRun + 1 : 0;
+        if (loudRun >= o.onsetChunks) { speaking = true; quietMs = 0; return { type: 'speech' }; }
+        if (elapsed >= o.waitMs) { done = true; return { type: 'end', reason: 'nospeech' }; }
+        return null;
+      }
+      quietMs = loud ? 0 : quietMs + ms;
+      if (quietMs >= o.silenceMs) { done = true; return { type: 'end', reason: 'silence' }; }
+      if (elapsed >= o.maxMs) { done = true; return { type: 'end', reason: 'max' }; }
+      return null;
+    }
+  };
+}
+
 module.exports = {
+  detector: detector,
   CHANNELS: CHANNELS,
   RATE: RATE,
   FRAME: FRAME,
