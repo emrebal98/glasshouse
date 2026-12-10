@@ -120,6 +120,7 @@ assert.ok(/Italian/.test(text.prompt('it')));
 assert.ok(/Türkçe|Turkish/.test(text.prompt('tr')));
 assert.ok(/constructor/.test(text.prompt('constructor')));
 assert.ok(!/function/.test(text.prompt('constructor')));
+assert.ok(/English/.test(text.prompt('tr')), 'mixed-language names are expected');
 
 console.log('ALL test-voice-text.js assertions passed!');
 

@@ -158,7 +158,8 @@ Anything that installs code on the TV, from a Glasshouse update to an app, a lau
   names of the controls, the installed apps' ids and titles and the TV's input
   names. The audio goes to a private temporary file for curl, deleted after each request, and a session ends after
   30 seconds. The API keys are stored in `config.json` (mode 0600), are never
-  shown back to the dashboard and go to curl on its stdin.
+  shown back to the dashboard and go to curl on its stdin. A command's words
+  and the control chosen are written to `tvweb.log`; dictated text is not.
 - **Music highway listens to what the TV plays.** While that screen saver is
   on screen, the server records the TV's sound output (the mix it plays, not
   a microphone) with `arecord` and turns it into levels and beats as it

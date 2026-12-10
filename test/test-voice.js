@@ -27,7 +27,7 @@ process.on('exit', function () {
 var config = { allowControl: true, voice: { enabled: true, liveText: false, lang: 'tr',
   stt: { url: 'https://x/v1', model: 'w', key: 'k' }, ai: { url: 'https://x/v1', model: 'm', key: 'k' } } };
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
-var chats = 0, transcribed = [], holdTranscribe = null, chatError = null, chatContent;
+var chats = 0, transcribed = [], sizes = [], holdTranscribe = null, chatError = null, chatContent;
 // Set to make a step throw or never answer.
 var switches = [];
 var barThrows = false, connectThrows = false, holdForeground = false, holdControl = false;
@@ -97,6 +97,7 @@ function options(messagesPath, extra) {
       transcribe: function (s, file, cb) {
         assert.ok(fs.existsSync(file));
         transcribed.push(file);
+        sizes.push(fs.statSync(file).size);
         if (holdTranscribe) return holdTranscribe(cb);
         setImmediate(function () { cb(null, heard); });
       },
@@ -153,7 +154,7 @@ function states() { return steps().map(function (e) { return e.state; }); }
 function when(test, fn) { (function poll() { if (test()) fn(); else setImmediate(poll); })(); }
 function afterPoll(fn) { pollWaiters.push(fn); }
 function wavsLeft() { return fs.readdirSync(wavDir).filter(function (f) { return /\.wav$/.test(f); }); }
-function reset() { events = []; controls = []; socket = null; connects = 0; chats = 0; transcribed = []; subMode = 'normal'; }
+function reset() { events = []; controls = []; socket = null; connects = 0; chats = 0; transcribed = []; sizes = []; subMode = 'normal'; }
 function last() { return steps()[steps().length - 1]; }
 
 // The log poll is unref'd, so this also keeps the test alive while it waits on one.
@@ -239,20 +240,33 @@ tests.push(function () {
   });
 });
 
-// Live text: the partial and the final each read their own recording.
+// Live text: none before 1.2 s of speech; then the partial and the final each
+// read their own recording, with the silence before speech cut to 0.4 s.
+// A made-up partial is not shown.
 tests.push(function () {
   config.voice.liveText = true;
+  heard = 'Altyazı M.K.';
   fs.appendFileSync(LOG, TRIGGER);
   when(function () { return socket; }, function () {
-    speak(600, 800);
-    when(function () { return transcribed.length === 1; }, function () {
-      speak(900, 70);
-      when(function () { return states().indexOf('done') !== -1; }, liveDone);
+    speak(3000, 70);
+    speak(1100, 800);
+    setImmediate(function () {
+      assert.strictEqual(transcribed.length, 0, 'no partial before 1.2 s of speech');
+      speak(200, 800);
+      when(function () { return transcribed.length === 1; }, function () {
+        assert.ok(sizes[0] < 44 + (400 + 1300 + 50) * 32, 'the silence before speech is cut: ' + sizes[0]);
+        setImmediate(function () {
+          heard = 'Hey LG, kendini kapat.';
+          speak(900, 70);
+          when(function () { return states().indexOf('done') !== -1; }, liveDone);
+        });
+      });
     });
     function liveDone() {
       config.voice.liveText = false;
       assert.strictEqual(transcribed.length, 2);
       assert.notStrictEqual(transcribed[0], transcribed[1]);
+      assert.strictEqual(states().indexOf('partial'), -1, JSON.stringify(states()));
       when(function () { return !wavsLeft().length; }, next);
     }
   });
@@ -488,7 +502,7 @@ tests.push(function () {
       when(function () { return states().indexOf('error') !== -1; }, function () {
         c[1](false);
         voice.init(options(LOG));
-        assert.deepEqual(restore(), ['voice: timeout'], c[0]);
+        assert.deepEqual(restore().filter(function (l) { return !/^voice: heard /.test(l); }), ['voice: timeout'], c[0]);
         assert.deepEqual(states(), ['listening', 'speech', 'sending', 'error'], c[0]);
         assert.strictEqual(last().reason, 'timeout');
         assert.ok(last().message);

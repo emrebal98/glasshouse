@@ -118,6 +118,7 @@ function transcribe(settings, wavFile, cb) {
   var args = ['--form-string', 'model=' + settings.model,
     '-F', 'file=@' + wavFile + ';type=audio/wav', '--form-string', 'response_format=json'];
   if (settings.lang) args.push('--form-string', 'language=' + settings.lang);
+  args.push('--form-string', 'temperature=0');
   run(url, args, settings.key, 20000, function (err, json) {
     if (err) return cb(err);
     cb(null, String(json && json.text || '').trim());

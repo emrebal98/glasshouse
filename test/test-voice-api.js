@@ -100,6 +100,7 @@ api.transcribe(settings, wavFile, function (err, said) {
   assert.ok(args.indexOf('--proto =http,https') !== -1, args);
   assert.ok(args.indexOf('--form-string model=whisper-x') !== -1, args);
   assert.ok(args.indexOf('--form-string language=tr') !== -1, args);
+  assert.ok(args.indexOf('--form-string temperature=0') !== -1, args);
   assert.ok(args.indexOf('file=@' + wavFile) !== -1, args);
   assert.ok(args.indexOf('gsk_secret') === -1, 'key in arguments');
   assert.ok(fs.readFileSync(stdinLog, 'utf8').indexOf('Authorization: Bearer gsk_secret"') !== -1);

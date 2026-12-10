@@ -84,7 +84,9 @@ var LANG_NAMES = { tr: 'Turkish (Türkçe)', en: 'English', de: 'German', fr: 'F
 
 function prompt(lang) {
   return 'You control an LG TV. The user spoke one command in ' + (Object.prototype.hasOwnProperty.call(LANG_NAMES, lang) ? LANG_NAMES[lang] : lang) +
-    '. Call exactly one tool. Answer with say, in the same language, only if no other tool fits.';
+    ', often with app names and other words in English. The text comes from speech recognition, so words may be ' +
+    'misheard or spelt as they sound: pick what was most likely meant, matching names by sound. ' +
+    'Call exactly one tool. Answer with say, in the same language, only if no other tool fits.';
 }
 
 var SLEEP_STEPS = [10, 30, 60, 90, 120];

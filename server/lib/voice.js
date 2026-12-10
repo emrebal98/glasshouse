@@ -19,7 +19,12 @@ var text = require('./voice-text');
 
 var TRIGGER = /voiceinput NL_FARVOICE_TRIGGER .*"pass":"true"/;
 var STREAM = { id: 'internal1', subscribe: true };
+// Of speech: a first partial sooner had about 50 ms of it, and Whisper made
+// one up ("Altyazı M.K.").
 var LIVE_EVERY_MS = 1200;
+// Audio kept from before speech starts; the rest of the wait, up to 5 s of
+// silence, only gives Whisper something to make up words for.
+var PREROLL_BYTES = 0.4 * audio.RATE * 2;
 var LEVEL_EVERY_MS = 80;
 var CONDUCTOR = 'voiceconductor';
 // The voice bar's own app (lib/voicebar), never the app "close" means.
@@ -236,7 +241,7 @@ function triggered() {
   if (!enabled() || session) return;
   var dictation = !!keyboardVisibleFn();
   var s = session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
-    lastLevel: 0, lastLive: 0, livePending: false, ended: false, sub: null, socket: null, connected: false,
+    lastLevel: 0, spokenMs: 0, liveAtMs: 0, livePending: false, ended: false, sub: null, socket: null, connected: false,
     watchdog: null, quiet: null, deadline: null };
   s.deadline = setTimeout(function () {
     s.deadline = null;
@@ -309,9 +314,18 @@ function heard(s, d) {
   var e = s.detector.feed(lvl, ms);
   var now = Date.now();
   if (now - s.lastLevel >= LEVEL_EVERY_MS) { s.lastLevel = now; emit({ state: 'level', level: Math.round(lvl) }); }
-  if (e && e.type === 'speech') emit({ state: 'speech' });
+  if (e && e.type === 'speech') { preroll(s); emit({ state: 'speech' }); }
   if (e && e.type === 'end') return finish(s, e.reason);
-  if (settings().liveText && s.detector.speaking() && !s.livePending && now - s.lastLive >= LIVE_EVERY_MS) live(s);
+  if (!s.detector.speaking()) return;
+  s.spokenMs += ms;
+  if (settings().liveText && !s.livePending && s.spokenMs - s.liveAtMs >= LIVE_EVERY_MS) live(s);
+}
+
+// Drops what came before speech started, but for PREROLL_BYTES.
+function preroll(s) {
+  var kept = 0, i = s.chunks.length;
+  while (i > 0 && kept < PREROLL_BYTES) kept += s.chunks[--i].length;
+  s.chunks = s.chunks.slice(i);
 }
 
 // Each write its own file, so a partial never writes the one the final reads.
@@ -324,7 +338,7 @@ function writeWav(s, cb) {
   });
 }
 
-function transcribeWav(file, cb) {
+function transcribeWav(s, file, cb) {
   api.transcribe(sttSettings(), file, function (err, said) {
     fs.unlink(file, function () {});
     cb(err, said);
@@ -334,14 +348,15 @@ function transcribeWav(file, cb) {
 // What was heard so far, while still listening.
 function live(s) {
   s.livePending = true;
-  s.lastLive = Date.now();
+  s.liveAtMs = s.spokenMs;
   writeWav(s, function (err, file) {
     if (err) { s.livePending = false; return; }
     if (gone(s) || s.ended) { s.livePending = false; return fs.unlink(file, function () {}); }
-    transcribeWav(file, function (err2, said) {
+    transcribeWav(s, file, function (err2, said) {
       s.livePending = false;
       if (gone(s) || s.ended || err2) return;
-      emit({ state: 'partial', text: text.clean(said) });
+      var words = text.clean(said);
+      if (!text.invented(words)) emit({ state: 'partial', text: words });
     });
   });
 }
@@ -367,7 +382,7 @@ function finish(s, reason) {
   writeWav(s, function (err, file) {
     if (err) return fail(s, 'mic', err.message);
     if (gone(s)) return fs.unlink(file, function () {});
-    transcribeWav(file, function (err2, said) {
+    transcribeWav(s, file, function (err2, said) {
       if (gone(s)) return;
       if (err2) return fail(s, 'network', err2.message);
       var words = text.clean(said);
@@ -389,6 +404,9 @@ function decide(s, words) {
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
       var c = call ? text.toControl(call, ctx) : (m ? text.say(m.content) : null);
+      // What was heard and chosen, so a misheard command can be told from a misread one.
+      console.log('voice: heard "' + words.replace(/[\x00-\x1f]+/g, ' ').slice(0, 120) + '" -> ' +
+        (call && call['function'] ? call['function'].name + ' ' + String(call['function'].arguments || '').slice(0, 80) : 'no tool'));
       if (!c) return fail(s, 'unknown');
       if (c.say) return done(s, words, c.say);
       run(s, words, c);

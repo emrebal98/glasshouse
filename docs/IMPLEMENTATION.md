@@ -1299,7 +1299,14 @@ The flow: the wake word is read from the log (`NL_FARVOICE_TRIGGER`, which
 [TV-RESEARCH](development/TV-RESEARCH.md#the-far-field-microphone-and-hey-lg-oled55c34la-webos-1120)).
 `voiceinput/startStreaming` opens its socket, channel 0 of the 5 goes to the
 detector, and the speech goes to curl for transcription, with live partial
-words if the owner asked for them. When the TV's keyboard is up the text is
+words if the owner asked for them. Only 0.4 s of the wait before speech is
+kept, and partials start after 1.2 s of speech: Whisper makes up a line
+("Altyazı M.K.") for silence or a fragment, and such lines are not shown.
+English app names in a Turkish sentence come back spelt as they sound
+("Yutub"); the chat prompt says so and the model matches them by sound. Giving
+Whisper the app names as its `prompt` made it worse on unclear audio, writing
+the prompt back instead of the words. What was heard and the
+tool chosen are logged to `tvweb.log`. When the TV's keyboard is up the text is
 typed through `sendText`; otherwise a chat request with tools turns it into a
 Glasshouse control, run through `doControl`.
 
