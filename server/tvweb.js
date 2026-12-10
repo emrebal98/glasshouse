@@ -426,10 +426,10 @@ var CONFIG = {
   // An empty ai.url or ai.key falls back to stt's.
   voice: {
     enabled: false,
-    liveText: true,
+    liveText: false,
     lang: 'tr',
     // A chime as listening starts (off, chime, click, rollover), and the TV's
-    // sound meanwhile: off, lower (to a quarter) or mute.
+    // sound meanwhile: off, lower (to half) or mute.
     sound: 'chime',
     duck: 'lower',
     stt: { url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', key: '' },

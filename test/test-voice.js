@@ -217,19 +217,19 @@ tests.push(function () {
   });
 });
 
-// While listening the TV's sound is lowered to a quarter, and set back before
+// While listening the TV's sound is lowered to half, and set back before
 // the command runs, so "volume 20" is not undone. The chime is named to the bar.
 tests.push(function () {
   tvSound = { volume: 40, muted: false };
   fs.appendFileSync(LOG, TRIGGER);
   when(function () { return socket && controls.length === 1; }, function () {
-    assert.deepEqual(controls, [['volume', 10]]);
+    assert.deepEqual(controls, [['volume', 20]]);
     assert.strictEqual(events[0].state, 'listening');
     assert.strictEqual(events[0].sound, 'chime');
     assert.strictEqual(barSounds[barSounds.length - 1], 'chime');
     speak(400, 70); speak(600, 800); speak(900, 70);
     when(function () { return states().indexOf('done') !== -1; }, function () {
-      assert.deepEqual(controls, [['volume', 10], ['volume', 40], ['powerOff', null]]);
+      assert.deepEqual(controls, [['volume', 20], ['volume', 40], ['powerOff', null]]);
       // Muting: only a sound that was on, and unmuted again; a quiet TV is left alone.
       config.voice.duck = 'mute';
       config.voice.sound = 'off';
