@@ -155,7 +155,8 @@ Anything that installs code on the TV, from a Glasshouse update to an app, a lau
 - **The voice assistant is off by default.** While on, a session that starts
   at "Hey LG" sends that speech, as audio, to the speech-to-text address set on
   the Remote tab, and the words (not the audio) to the chat address, with the
-  names of the controls. The audio goes to a private temporary file for curl, deleted after each request, and a session ends after
+  names of the controls, the installed apps' ids and titles and the TV's input
+  names. The audio goes to a private temporary file for curl, deleted after each request, and a session ends after
   30 seconds. The API keys are stored in `config.json` (mode 0600), are never
   shown back to the dashboard and go to curl on its stdin.
 - **Music highway listens to what the TV plays.** While that screen saver is
