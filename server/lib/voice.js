@@ -24,7 +24,7 @@ var LEVEL_EVERY_MS = 80;
 var CONDUCTOR = 'voiceconductor';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var appsFn, inputsFn, openBarFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
+var appsFn, inputsFn, openBarFn, switchedFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
 var listeners = [];
@@ -39,6 +39,8 @@ var seq = 0;
  * then how long the socket may go without sending audio.
  * opts.sessionMaxMs bounds a whole session, from the trigger to its end, so
  * a callback that never comes cannot keep "Hey LG" busy for good.
+ * opts.switched(on) hears each change of the settings: the bar's app is
+ * installed while this is on (lib/voicebar).
  * opts.onPoll, for tests, is called after each read of the log.
  */
 function init(opts) {
@@ -54,6 +56,7 @@ function init(opts) {
   inputsFn = opts.inputs || function () { return {}; };
   servicesModule = opts.services || null;
   openBarFn = opts.openBar || function () {};
+  switchedFn = opts.switched || function () {};
   writeSettingsFn = opts.writeSettings || function (patch, cb) { cb(null); };
   onPollFn = opts.onPoll || function () {};
   tmpDir = opts.tmpDir || path.join(os.tmpdir(), 'tvweb-voice');
@@ -134,6 +137,7 @@ function apply() {
   follow(enabled());
   conductor(enabled());
   if (!enabled()) cancel();
+  switchedFn(enabled());
 }
 
 /*
@@ -356,8 +360,21 @@ function run(s, words, c) {
 }
 
 function done(s, words, answer, c) {
-  emit({ state: 'done', text: words, answer: answer || null, action: c ? c.action : null, value: c ? c.value : null });
+  emit({ state: 'done', text: words, answer: answer || null, action: c ? c.action : null, value: c ? c.value : null,
+    name: c ? nameOf(c) : null });
   endSession(s);
+}
+
+// What the bar names after "Opening" or "Switching to": the app's or input's title.
+function nameOf(c) {
+  var i, apps = appsFn() || [], inputs = inputsFn() || {};
+  if (c.action === 'launch_app') {
+    for (i = 0; i < apps.length; i++) if (apps[i] && apps[i].id === c.value) return apps[i].title || null;
+  }
+  if (c.action === 'input' && Object.prototype.hasOwnProperty.call(inputs, c.value) && typeof inputs[c.value] === 'string') {
+    return inputs[c.value];
+  }
+  return null;
 }
 
 function endSession(s) {

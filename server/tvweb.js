@@ -125,6 +125,7 @@ try {
 var telemetry = require('./lib/telemetry');
 var controls = require('./lib/controls');
 var voice = require('./lib/voice');
+var voicebar = require('./lib/voicebar');
 var voiceApi = require('./lib/voice-api');
 var pointer = require('./lib/pointer');
 var routes = require('./lib/routes');
@@ -1366,11 +1367,13 @@ barPress.init({
   luna: luna,
   foreground: function () { return (liveState.state.snapshot().application || {}).app || ''; }
 });
-/*
- * Shows the voice bar. Task 10's bar app replaces this body; until then
- * the bar shows nothing.
- */
-function openVoiceBar() {}
+voicebar.init({
+  luna: luna,
+  app: function (action, cb) { tvApp(action, cb, 'voicebar-app'); },
+  wanted: function () { return !!(CONFIG.voice && CONFIG.voice.enabled); },
+  on: function () { return !liveState || (liveState.state.snapshot().power || {}).systemOn !== false; },
+  locale: clockFormat.qtLocale
+});
 
 voiceApi.init({ clientDirs: fetchLib.clientDirs() });
 voice.init({
@@ -1388,7 +1391,8 @@ voice.init({
   apps: telemetry.getInstalledApps,
   inputs: function () { return telemetry.inputNameMap; },
   services: servicesModule,
-  openBar: openVoiceBar,
+  openBar: voicebar.open,
+  switched: voicebar.switched,
   writeSettings: routes.writeSettings,
   tmpDir: path.join(path.dirname(CONFIG_FILE), 'voice')
 });
@@ -1644,6 +1648,8 @@ if (CLI_MODE) {
               if (r5 && r5.refreshed) haCamera.forgetInstalled();
               tvApp('refresh', function (r6) {
                 if (r6 && r6.refreshed && r6.ok) console.log('home: blank window app refreshed to current release');
+                // The voice bar's app, installed while the voice assistant is on.
+                voicebar.start();
               }, 'wakefocus-app');
             }, 'hacamera-app');
           }, 'habar-app');
@@ -2922,7 +2928,7 @@ if (!CLI_MODE) {
   homebar.start();
   haBar.start();
   liveState.state.onChange(function (ev) {
-    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); }
+    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); voicebar.poke(); }
   });
 
   telemetry.detectDeviceInfo(function() {

@@ -29,6 +29,7 @@ var config = { allowControl: true, voice: { enabled: true, liveText: false, lang
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
 var chats = 0, transcribed = [], holdTranscribe = null, chatError = null;
 // Set to make a step throw or never answer.
+var switches = [];
 var barThrows = false, connectThrows = false, holdForeground = false, holdControl = false;
 // How the fake voiceinput answers startStreaming.
 var subMode = 'normal';
@@ -117,7 +118,8 @@ function options(messagesPath, extra) {
       }
     },
     writeSettings: function (patch, cb) { patches.push(JSON.parse(JSON.stringify(patch))); cb(null); },
-    openBar: function () { if (barThrows) throw new Error('no app manager'); barLaunches++; }
+    openBar: function () { if (barThrows) throw new Error('no app manager'); barLaunches++; },
+    switched: function (on) { switches.push(on); }
   };
   for (var k in extra || {}) o[k] = extra[k];
   return o;
@@ -179,8 +181,24 @@ tests.push(function () {
       assert.deepEqual(controls, [['powerOff', null]]);
       assert.deepEqual(states(), ['listening', 'speech', 'sending', 'done']);
       assert.strictEqual(steps()[3].text, 'kendini kapat.');
+      assert.strictEqual(steps()[3].name, null);
       assert.strictEqual(barLaunches, 1);
       assert.ok(lunaCalls.indexOf('com.webos.service.voiceinput/stopStreaming') !== -1);
+      when(function () { return !wavsLeft().length; }, next);
+    });
+  });
+});
+
+// An app opened: the done event names it for the bar.
+tests.push(function () {
+  chatCall = { 'function': { name: 'launchApp', arguments: '{"appId":"netflix"}' } };
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket; }, function () {
+    speak(400, 70); speak(600, 800); speak(900, 70);
+    when(function () { return states().indexOf('done') !== -1; }, function () {
+      chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
+      assert.deepEqual(controls, [['launch_app', 'netflix']]);
+      assert.strictEqual(last().name, 'Netflix');
       when(function () { return !wavsLeft().length; }, next);
     });
   });
@@ -497,6 +515,7 @@ tests.push(function () {
   voice.apply();
   assert.ok(!voice.isFollowingLog());
   assert.deepEqual(conductor.switches, [true, false]);
+  assert.deepEqual(switches, [false], 'the bar hears it');
   when(function () { return patches.length === 2; }, function () {
     assert.strictEqual(patches[1].voice.stoppedConductor, undefined);
     assert.strictEqual(config.voice.stoppedConductor, undefined);
