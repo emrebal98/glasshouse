@@ -84,6 +84,8 @@ var appsModule = null;
 var pushedAppsModule = null;
 /** @type {typeof import('./services')} */
 var servicesModule = null;
+/** @type {typeof import('./voice')} */
+var voiceModule = null;
 /** @type {typeof import('./preload')} */
 var preloadModule = null;
 /** @type {typeof import('./appdns')} */
@@ -330,6 +332,112 @@ function soundbarEvents(req, res) {
   });
   // watch can report a failed address before returning its unsubscribe function.
   if (closed) unsubscribe();
+}
+
+// The voice assistant's events as they happen, for the bar and the dashboard.
+function voiceEvents(req, res) {
+  if (req.method !== 'GET') return send(res, 405, JSON.stringify({ ok: false }));
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
+  var closed = false, heartbeat, unsubscribe;
+  function cleanup() {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    if (unsubscribe) unsubscribe();
+  }
+  function writable() {
+    if (!res.writable || res.finished) cleanup();
+    return !closed;
+  }
+  req.on('close', function () {
+    if (parseInt(process.versions.node, 10) < 16 || !req.socket || req.socket.destroyed) cleanup();
+  });
+  res.on('close', cleanup);
+  res.on('finish', cleanup);
+  if (!writable()) return;
+  res.write('retry: 1500\n\n: open\n\n');
+  heartbeat = setInterval(function () { if (writable()) res.write(': keepalive\n\n'); }, 15000);
+  if (heartbeat.unref) heartbeat.unref();
+  unsubscribe = voiceModule.watch(function (e) {
+    if (writable()) res.write('data: ' + JSON.stringify(e) + '\n\n');
+  });
+  if (closed) unsubscribe();
+}
+
+// The settings with each key replaced by whether it is set. stoppedConductor
+// is voice's own bookkeeping and is not shown.
+function voiceView() {
+  var v = (config && config.voice) || {}, st = v.stt || {}, ai = v.ai || {};
+  return { enabled: !!v.enabled, liveText: !!v.liveText, lang: v.lang || 'en',
+    stt: { url: st.url || '', model: st.model || '', keySet: !!st.key },
+    ai: { url: ai.url || '', model: ai.model || '', keySet: !!ai.key } };
+}
+
+function validVoiceUrl(url) {
+  return url === '' || (url.length <= 300 && /^https?:\/\/[^\s\x00-\x1f\x7f]+$/i.test(url));
+}
+
+function validVoiceKey(key) {
+  return key.length <= 300 && !/[\x00-\x1f\x7f]/.test(key);
+}
+
+/*
+ * The fields of the voice settings that a POST may change, checked. A missing
+ * key leaves it as it was and '' clears it, as for the MQTT password.
+ * Returns the new settings, or { error }.
+ */
+function mergeVoice(body, cur) {
+  var next = { enabled: !!cur.enabled, liveText: !!cur.liveText, lang: cur.lang || 'en', stt: {}, ai: {} };
+  var live = body.liveText !== undefined ? body.liveText : body.live;
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled !== 'boolean') return { error: 'enabled' };
+    next.enabled = body.enabled;
+  }
+  if (live !== undefined) {
+    if (typeof live !== 'boolean') return { error: 'liveText' };
+    next.liveText = live;
+  }
+  if (body.lang !== undefined) {
+    if (typeof body.lang !== 'string' || !/^[a-z]{2}$/.test(body.lang)) return { error: 'lang' };
+    next.lang = body.lang;
+  }
+  var parts = ['stt', 'ai'];
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i], b = body[name], c = cur[name] || {};
+    if (b !== undefined && (b === null || typeof b !== 'object' || Array.isArray(b))) return { error: name };
+    b = b || {};
+    var out = next[name];
+    out.url = c.url || ''; out.model = c.model || ''; out.key = c.key || '';
+    if (b.url !== undefined) {
+      if (typeof b.url !== 'string' || !validVoiceUrl(b.url.trim())) return { error: name + '.url' };
+      out.url = b.url.trim();
+    }
+    if (b.model !== undefined) {
+      if (typeof b.model !== 'string' || !/^[\w.\/:-]{1,100}$/.test(b.model.trim()) && b.model.trim() !== '') return { error: name + '.model' };
+      out.model = b.model.trim();
+    }
+    if (b.key !== undefined) {
+      if (typeof b.key !== 'string' || !validVoiceKey(b.key)) return { error: name + '.key' };
+      out.key = b.key;
+    }
+  }
+  return next;
+}
+
+function saveVoice(body, cb) {
+  var next = mergeVoice(body, config.voice || {});
+  if (next.error) return cb({ ok: false, error: msg('srv.voice.invalid', 'Not a valid setting: {field}', { field: next.error }) });
+  if (next.enabled && !(next.stt.url && next.stt.model && next.ai.model)) {
+    return cb({ ok: false, error: msg('srv.voice.incomplete', 'Fill in the addresses and models first') });
+  }
+  writeSettings({ voice: next }, function (err) {
+    if (err) return cb({ ok: false, error: err.message });
+    config.voice = config.voice || {};
+    for (var k in next) config.voice[k] = next[k];
+    voiceModule.apply();
+    cb({ ok: true, voice: voiceView() });
+  });
 }
 
 function handleSoundbar(req, res) {
@@ -2159,6 +2267,29 @@ function handleRequest(req, res) {
   if (pathname === '/api/audio/soundbar') return handleSoundbar(req, res);
   if (pathname === '/api/audio/soundbar/events') return soundbarEvents(req, res);
 
+  if (pathname === '/api/voice/events' && voiceModule) return voiceEvents(req, res);
+  if (pathname === '/api/voice' && voiceModule) {
+    if (req.method === 'GET') return send(res, 200, JSON.stringify({ ok: true, voice: voiceView() }));
+    if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
+    if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    return readJsonBody(req, res, function (body) {
+      saveVoice(body, function (r) { send(res, r.ok ? 200 : 400, JSON.stringify(r)); });
+    });
+  }
+  if (pathname === '/api/voice/test' && voiceModule) {
+    if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
+    if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    return readJsonBody(req, res, function (body) {
+      voiceModule.test(String(body.text || '').slice(0, 300), function (r) { send(res, 200, JSON.stringify(r)); });
+    });
+  }
+  if (pathname === '/api/voice/cancel' && voiceModule) {
+    if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false }));
+    if (!config.allowControl) return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    voiceModule.cancel();
+    return send(res, 200, JSON.stringify({ ok: true }));
+  }
+
   if (pathname === '/api/audio' && audioModule) {
     if (req.method === 'GET') {
       return audioModule.status(function (r) {
@@ -3607,6 +3738,7 @@ function init(opts) {
   if (opts.apps) appsModule = opts.apps;
   if (opts.pushedApps) pushedAppsModule = opts.pushedApps;
   if (opts.services) servicesModule = opts.services;
+  if (opts.voice) voiceModule = opts.voice;
   if (opts.preload) preloadModule = opts.preload;
   if (opts.appDns) appDnsModule = opts.appDns;
   if (opts.quickAccess) quickAccessModule = opts.quickAccess;
