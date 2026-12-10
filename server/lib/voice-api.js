@@ -9,7 +9,7 @@
  */
 var fs = require('fs');
 var path = require('path');
-var spawn = require('child_process').spawn; // init({spawn}) lets a test run a shell-script curl on Windows
+var spawn = /** @type {typeof import('child_process').spawn} */ (require('child_process').spawn); // init({spawn}) lets a test run a shell-script curl on Windows
 
 var clientDirs = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/bin', '/media/developer/bin'];
 var tmpDir = '/tmp';
