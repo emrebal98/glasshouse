@@ -4617,6 +4617,7 @@
   "voice.bar.powerOff": {"from": "Turning off", "text": "Kapanıyor"},
   "voice.bar.rewind": {"from": "Rewind", "text": "Geri sarılıyor"},
   "voice.bar.screenOff": {"from": "Screen off", "text": "Ekran kapalı"},
+  "voice.bar.searching": {"from": "Searching for {query}", "text": "{query} aranıyor"},
   "voice.bar.sending": {"from": "Thinking…", "text": "Düşünüyorum…"},
   "voice.bar.sleep": {"from": "Turning off in {minutes} min", "text": "{minutes} dk sonra kapanacak"},
   "voice.bar.sleepOff": {"from": "Sleep timer off", "text": "Uyku zamanlayıcısı kapalı"},
