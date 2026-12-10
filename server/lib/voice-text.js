@@ -71,6 +71,7 @@ function tools(apps, inputs, switchable) {
     tool('mute', 'Mute or unmute the sound. "Sesi kapat" / "turn the sound off" mutes.', { on: { type: 'boolean' } }, ['on']),
     tool('media', 'Control playback.',
       { key: { type: 'string', 'enum': MEDIA_KEYS } }, ['key']),
+    tool('home', 'Go to the Home screen, as the remote\'s Home button ("ana ekran", "ana sayfaya dön").'),
     tool('powerOff', 'Turn the whole TV off, only when asked to turn the TV itself off ("kendini kapat", ' +
       '"televizyonu kapat"); never for the sound, the screen or an app.'),
     tool('screenOff', 'Turn only the screen off; sound keeps playing.'),
@@ -172,6 +173,7 @@ function toControl(call, ctx) {
       return step ? { action: 'volumeStep', value: step } : null;
     case 'mute': return typeof a.on === 'boolean' ? { action: 'mute', value: a.on } : null;
     case 'media': return MEDIA_KEYS.indexOf(a.key) !== -1 ? { action: 'media', value: a.key } : null;
+    case 'home': return { action: 'rcu', value: 'home' };
     case 'powerOff': return asksPowerOff(ctx.words, ctx.lang) ? { action: 'powerOff', value: null } : null;
     case 'screenOff': return { action: 'screenOff', value: null };
     case 'sleepTimer': return isNumber(a.minutes) ? { action: 'sleepTimer', value: sleepValue(a.minutes) } : null;

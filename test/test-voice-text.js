@@ -43,7 +43,7 @@ var inputs = { hdmi1: 'PlayStation', hdmi2: 'HDMI 2' };
 var tools = text.tools(apps, inputs);
 var names = tools.map(function (t) { return t.function.name; });
 assert.deepEqual(names, ['launchApp', 'closeApp', 'input', 'volume', 'volumeStep', 'mute',
-  'media', 'powerOff', 'screenOff', 'sleepTimer', 'say']);
+  'media', 'home', 'powerOff', 'screenOff', 'sleepTimer', 'say']);
 assert.deepEqual(tools[0].function.parameters.properties.appId['enum'], ['netflix', 'youtube.leanback.v4']);
 assert.ok(/netflix = Netflix/.test(tools[0].function.description));
 assert.deepEqual(tools[2].function.parameters.properties.id['enum'], ['hdmi1', 'hdmi2', 'livetv']);
@@ -65,6 +65,8 @@ assert.deepEqual(text.toControl(call('volumeStep', { delta: -5 }), ctx), { actio
 assert.deepEqual(text.toControl(call('mute', { on: true }), ctx), { action: 'mute', value: true });
 assert.deepEqual(text.toControl(call('mute', { on: false }), ctx), { action: 'mute', value: false });
 assert.deepEqual(text.toControl(call('media', { key: 'pause' }), ctx), { action: 'media', value: 'pause' });
+assert.deepEqual(text.toControl(call('home', {}), ctx), { action: 'rcu', value: 'home' });
+
 // The TV is switched off only on words that ask for it: a misheard "sesi
 // kapat" (mute) once turned it off.
 function heard(words, lang) { return { apps: apps, inputs: inputs, foregroundApp: fg, words: words, lang: lang || 'tr' }; }
@@ -142,7 +144,7 @@ assert.ok(/Türkçe|Turkish/.test(text.prompt('tr')));
 assert.ok(/constructor/.test(text.prompt('constructor')));
 assert.ok(!/function/.test(text.prompt('constructor')));
 assert.ok(/English/.test(text.prompt('tr')), 'mixed-language names are expected');
-assert.ok(/never for the sound/.test(tools[7].function.description), tools[7].function.description);
+assert.ok(/never for the sound/.test(tools[8].function.description), tools[7].function.description);
 assert.ok(/Sesi kapat/.test(tools[5].function.description), tools[5].function.description);
 
 console.log('ALL test-voice-text.js assertions passed!');
