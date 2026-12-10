@@ -8,6 +8,15 @@ assert.strictEqual(text.clean('Hayalci, kendini kapat'), 'kendini kapat');
 assert.strictEqual(text.clean('Hi LG sesi kıs'), 'sesi kıs');
 assert.strictEqual(text.clean('Kendini kapat.'), 'Kendini kapat.');
 assert.strictEqual(text.clean('Helga geldi'), 'Helga geldi');
+assert.strictEqual(text.clean('Hayalcı, kendini kapat'), 'kendini kapat');
+assert.strictEqual(text.clean('Hey, LG Netflix\'i aç'), 'Netflix\'i aç');
+assert.strictEqual(text.clean('Hi, LG. Sesi aç'), 'Sesi aç');
+assert.strictEqual(text.clean('Hey LG? Sesi kıs'), 'Sesi kıs');
+assert.strictEqual(text.clean('Hey Elge: sesi kıs'), 'sesi kıs');
+assert.strictEqual(text.clean('Hayal gücü'), 'Hayal gücü');
+assert.strictEqual(text.clean('Hayalcılık güzel'), 'Hayalcılık güzel');
+assert.strictEqual(text.clean('hey ali'), 'hey ali');
+assert.strictEqual(text.clean('Hey LGçok'), 'Hey LGçok');
 
 // What Whisper invents on silence is no command.
 assert.ok(text.invented('Altyazı M.K.'));
@@ -17,6 +26,13 @@ assert.ok(text.invented('Abone olmayı unutmayın'));
 assert.ok(text.invented(' ... '));
 assert.ok(text.invented(''));
 assert.ok(!text.invented('Netflix\'i aç'));
+assert.ok(text.invented('Bizi izlediğiniz için teşekkürler'));
+assert.ok(text.invented('Dinlediğiniz için teşekkürler!'));
+assert.ok(text.invented('Teşekkür ederim.'));
+assert.ok(text.invented('Teşekkürler.'));
+assert.ok(text.invented('Beni dinlediğiniz için teşekkür ederiz...'));
+assert.ok(!text.invented('teşekkürler, sesi kıs'));
+assert.ok(!text.invented('Teşekkürler sesi kıs'));
 
 var apps = [{ id: 'netflix', title: 'Netflix' }, { id: 'youtube.leanback.v4', title: 'YouTube' }];
 var inputs = { hdmi1: 'PlayStation', hdmi2: 'HDMI 2' };
@@ -30,24 +46,45 @@ assert.deepEqual(tools[2].function.parameters.properties.id['enum'], ['hdmi1', '
 
 function call(name, args) { return { 'function': { name: name, arguments: JSON.stringify(args) } }; }
 var fg = 'com.webos.app.livetv';
-assert.deepEqual(text.toControl(call('launchApp', { appId: 'netflix' }), fg), { action: 'launch_app', value: 'netflix' });
-assert.deepEqual(text.toControl(call('closeApp', {}), fg), { action: 'closeApp', value: fg });
-assert.deepEqual(text.toControl(call('input', { id: 'hdmi1' }), fg), { action: 'input', value: 'hdmi1' });
-assert.deepEqual(text.toControl(call('volume', { level: 140 }), fg), { action: 'volume', value: 100 });
-assert.deepEqual(text.toControl(call('volumeStep', { delta: -5 }), fg), { action: 'volumeStep', value: -5 });
-assert.deepEqual(text.toControl(call('mute', { on: true }), fg), { action: 'mute', value: true });
-assert.deepEqual(text.toControl(call('media', { key: 'pause' }), fg), { action: 'media', value: 'pause' });
-assert.deepEqual(text.toControl(call('powerOff', {}), fg), { action: 'powerOff', value: null });
-assert.deepEqual(text.toControl(call('screenOff', {}), fg), { action: 'screenOff', value: null });
+var ctx = { apps: apps, inputs: inputs, foregroundApp: fg };
+assert.deepEqual(text.toControl(call('launchApp', { appId: 'netflix' }), ctx), { action: 'launch_app', value: 'netflix' });
+assert.deepEqual(text.toControl(call('closeApp', {}), ctx), { action: 'closeApp', value: fg });
+assert.deepEqual(text.toControl(call('input', { id: 'hdmi1' }), ctx), { action: 'input', value: 'hdmi1' });
+assert.deepEqual(text.toControl(call('input', { id: 'livetv' }), ctx), { action: 'input', value: 'livetv' });
+assert.deepEqual(text.toControl(call('volume', { level: 140 }), ctx), { action: 'volume', value: 100 });
+assert.deepEqual(text.toControl(call('volume', { level: -3 }), ctx), { action: 'volume', value: 0 });
+assert.deepEqual(text.toControl(call('volumeStep', { delta: -5 }), ctx), { action: 'volumeStep', value: -5 });
+assert.deepEqual(text.toControl(call('mute', { on: true }), ctx), { action: 'mute', value: true });
+assert.deepEqual(text.toControl(call('mute', { on: false }), ctx), { action: 'mute', value: false });
+assert.deepEqual(text.toControl(call('media', { key: 'pause' }), ctx), { action: 'media', value: 'pause' });
+assert.deepEqual(text.toControl(call('powerOff', {}), ctx), { action: 'powerOff', value: null });
+assert.deepEqual(text.toControl(call('screenOff', {}), ctx), { action: 'screenOff', value: null });
 // Minutes round to the TV's own steps.
-assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 45 }), fg), { action: 'sleepTimer', value: '30' });
-assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 0 }), fg), { action: 'sleepTimer', value: 'off' });
-assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 500 }), fg), { action: 'sleepTimer', value: '120' });
-assert.deepEqual(text.toControl(call('say', { text: 'Bilmiyorum' }), fg), { say: 'Bilmiyorum' });
+assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 45 }), ctx), { action: 'sleepTimer', value: '30' });
+assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 0 }), ctx), { action: 'sleepTimer', value: 'off' });
+assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 500 }), ctx), { action: 'sleepTimer', value: '120' });
+assert.deepEqual(text.toControl(call('say', { text: 'Bilmiyorum' }), ctx), { say: 'Bilmiyorum' });
 // A broken call is no control.
-assert.strictEqual(text.toControl({ 'function': { name: 'launchApp', arguments: '{' } }, fg), null);
-assert.strictEqual(text.toControl(call('format', {}), fg), null);
+assert.strictEqual(text.toControl({ 'function': { name: 'launchApp', arguments: '{' } }, ctx), null);
+assert.strictEqual(text.toControl(call('format', {}), ctx), null);
+// Missing or bad arguments never become a command: a missing level is not
+// volume 0, a missing minutes is not "timer off", a missing on is not mute.
+[
+  call('volume', {}), call('volume', { level: 'loud' }), call('volume', { level: null }),
+  call('mute', {}), call('mute', { on: 'true' }), call('mute', { on: 1 }),
+  call('sleepTimer', {}), call('sleepTimer', { minutes: 'soon' }), call('sleepTimer', { minutes: null }),
+  call('volumeStep', {}), call('volumeStep', { delta: 0 }), call('volumeStep', { delta: 'x' }),
+  call('launchApp', { appId: 'com.evil.app' }), call('launchApp', {}), call('launchApp', { appId: 'constructor' }),
+  call('input', { id: 'hdmi9' }), call('input', { id: 'toString' }), call('input', {}),
+  call('media', { key: 'eject' }), call('media', {}),
+  { 'function': { name: 'volume', arguments: 'null' } }
+].forEach(function (c) { assert.strictEqual(text.toControl(c, ctx), null, c['function'].name + ' ' + c['function'].arguments); });
+// No context means nothing to launch or switch to.
+assert.strictEqual(text.toControl(call('launchApp', { appId: 'netflix' }), {}), null);
+assert.strictEqual(text.toControl(call('closeApp', {}), {}), null);
 
 assert.ok(/Türkçe|Turkish/.test(text.prompt('tr')));
+assert.ok(/constructor/.test(text.prompt('constructor')));
+assert.ok(!/function/.test(text.prompt('constructor')));
 
 console.log('ALL test-voice-text.js assertions passed!');

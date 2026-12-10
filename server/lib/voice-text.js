@@ -4,16 +4,20 @@
  * it into one of Glasshouse's controls through an LLM's tool call.
  */
 
-// "Hey LG" as Whisper wrote it at the start of a recording on a C3:
-// "Hey LG", "Hi LG", "Hayalci".
-var WAKE = /^\s*(h[ae]y|hi)\s*[ae]?l\s*(g|ci|cı|ce|ji)\b[\s,.!]*/i;
+/*
+ * "Hey LG" as Whisper wrote it at the start of a recording on a C3:
+ * "Hey LG", "Hey, LG", "Hi LG", "Hayalci". The word end is spelt out because
+ * \b only knows ASCII letters, so it saw one after "Hayalcı" in "Hayalcılık".
+ */
+var WAKE = /^\s*(?:(?:h[ae]y|hi)[\s,.!]*e?l\s*(?:ge|g|c[iı])|hayalc[iı])(?![A-Za-z0-9_ÇçĞğİıÖöŞşÜü])[\s,.!?:;]*/i;
 
 // Lines Whisper is known to write for silence in Turkish, learnt from
 // subtitle credits and video endings.
 var INVENTED = [
   /^altyaz[ıi]/i,
   // [iİ]: JavaScript's /i does not fold the dotted capital İ to i.
-  /^([iİ]zledi[gğ]iniz i[cç]in )?te[sş]ekk[uü]rler[.!]*$/i,
+  // Only as the whole utterance: "teşekkürler, sesi kıs" is a command.
+  /^(?:(?:bizi|beni)\s+)?(?:(?:[iİ]zle|dinle)di[gğ]iniz\s+i[cç]in\s+)?te[sş]ekk[uü]r(?:ler|\s+eder[iı][mz])[\s.,!?…]*$/i,
   /abone ol/i
 ];
 
@@ -32,6 +36,8 @@ function tool(name, description, properties, required) {
   return { type: 'function', 'function': { name: name, description: description,
     parameters: { type: 'object', properties: properties || {}, required: required || [] } } };
 }
+
+var MEDIA_KEYS = ['play', 'pause', 'stop', 'fastForward', 'rewind'];
 
 // The tools, named for what the model is asked and mapped to doControl in toControl.
 function tools(apps, inputs) {
@@ -53,7 +59,7 @@ function tools(apps, inputs) {
       { delta: { type: 'integer' } }, ['delta']),
     tool('mute', 'Mute or unmute.', { on: { type: 'boolean' } }, ['on']),
     tool('media', 'Control playback.',
-      { key: { type: 'string', 'enum': ['play', 'pause', 'stop', 'fastForward', 'rewind'] } }, ['key']),
+      { key: { type: 'string', 'enum': MEDIA_KEYS } }, ['key']),
     tool('powerOff', 'Turn the TV off.'),
     tool('screenOff', 'Turn only the screen off; sound keeps playing.'),
     tool('sleepTimer', 'Turn the TV off after some minutes; 0 cancels.', { minutes: { type: 'integer' } }, ['minutes']),
@@ -64,39 +70,62 @@ function tools(apps, inputs) {
 var LANG_NAMES = { tr: 'Turkish (Türkçe)', en: 'English', de: 'German', fr: 'French', es: 'Spanish' };
 
 function prompt(lang) {
-  return 'You control an LG TV. The user spoke one command in ' + (LANG_NAMES[lang] || lang) +
+  return 'You control an LG TV. The user spoke one command in ' + (Object.prototype.hasOwnProperty.call(LANG_NAMES, lang) ? LANG_NAMES[lang] : lang) +
     '. Call exactly one tool. Answer with say, in the same language, only if no other tool fits.';
 }
 
 var SLEEP_STEPS = [10, 30, 60, 90, 120];
 
-function sleepValue(minutes) {
-  var m = Number(minutes) || 0;
+function isNumber(n) { return typeof n === 'number' && isFinite(n); }
+
+// A minutes count of 0 or less is an explicit "cancel", so 'off'.
+function sleepValue(m) {
   if (m <= 0) return 'off';
   var chosen = SLEEP_STEPS[0];
   for (var i = 0; i < SLEEP_STEPS.length; i++) if (SLEEP_STEPS[i] <= m) chosen = SLEEP_STEPS[i];
   return String(chosen);
 }
 
-function clamp(n, lo, hi) { n = Math.round(Number(n) || 0); return Math.max(lo, Math.min(hi, n)); }
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, Math.round(n))); }
 
-// The model's tool call as a doControl {action, value}, or {say}; null for none.
-function toControl(call, foregroundApp) {
+function knownApp(apps, id) {
+  for (var i = 0; i < (apps || []).length; i++) if (apps[i] && apps[i].id === id) return true;
+  return false;
+}
+
+function knownInput(inputs, id) {
+  return id === 'livetv' || !!(inputs && Object.prototype.hasOwnProperty.call(inputs, id));
+}
+
+/*
+ * The model's tool call as a doControl {action, value}, or {say}; null for
+ * none. ctx: {apps: [{id, title}], inputs: {id: name}, foregroundApp}, the
+ * same lists tools() was given, so an app or input the model made up, or an
+ * argument it left out, is no command rather than a guess.
+ */
+function toControl(call, ctx) {
   var fn = call && call['function'];
   if (!fn) return null;
+  ctx = ctx || {};
   var a;
-  try { a = JSON.parse(fn.arguments || '{}') || {}; } catch (e) { return null; }
+  try { a = JSON.parse(fn.arguments || '{}'); } catch (e) { return null; }
+  if (!a || typeof a !== 'object') return null;
   switch (fn.name) {
-    case 'launchApp': return a.appId ? { action: 'launch_app', value: String(a.appId) } : null;
-    case 'closeApp': return foregroundApp ? { action: 'closeApp', value: foregroundApp } : null;
-    case 'input': return a.id ? { action: 'input', value: String(a.id) } : null;
-    case 'volume': return { action: 'volume', value: clamp(a.level, 0, 100) };
-    case 'volumeStep': return { action: 'volumeStep', value: clamp(a.delta, -100, 100) };
-    case 'mute': return { action: 'mute', value: a.on !== false };
-    case 'media': return a.key ? { action: 'media', value: String(a.key) } : null;
+    case 'launchApp':
+      return typeof a.appId === 'string' && knownApp(ctx.apps, a.appId) ? { action: 'launch_app', value: a.appId } : null;
+    case 'closeApp': return ctx.foregroundApp ? { action: 'closeApp', value: ctx.foregroundApp } : null;
+    case 'input':
+      return typeof a.id === 'string' && knownInput(ctx.inputs, a.id) ? { action: 'input', value: a.id } : null;
+    case 'volume': return isNumber(a.level) ? { action: 'volume', value: clamp(a.level, 0, 100) } : null;
+    case 'volumeStep':
+      if (!isNumber(a.delta)) return null;
+      var step = clamp(a.delta, -100, 100);
+      return step ? { action: 'volumeStep', value: step } : null;
+    case 'mute': return typeof a.on === 'boolean' ? { action: 'mute', value: a.on } : null;
+    case 'media': return MEDIA_KEYS.indexOf(a.key) !== -1 ? { action: 'media', value: a.key } : null;
     case 'powerOff': return { action: 'powerOff', value: null };
     case 'screenOff': return { action: 'screenOff', value: null };
-    case 'sleepTimer': return { action: 'sleepTimer', value: sleepValue(a.minutes) };
+    case 'sleepTimer': return isNumber(a.minutes) ? { action: 'sleepTimer', value: sleepValue(a.minutes) } : null;
     case 'say': return a.text ? { say: String(a.text) } : null;
   }
   return null;

@@ -186,11 +186,12 @@ function finish(s, reason) {
 function decide(s, words) {
   foregroundAppFn(function (fg) {
     var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
-    api.chat(aiSettings(), messages, text.tools(appsFn(), inputsFn()), function (err, m) {
+    var ctx = { apps: appsFn(), inputs: inputsFn(), foregroundApp: fg };
+    api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs), function (err, m) {
       if (s !== session) return;
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
-      var c = call ? text.toControl(call, fg) : (m && m.content ? { say: m.content } : null);
+      var c = call ? text.toControl(call, ctx) : (m && m.content ? { say: m.content } : null);
       if (!c) return fail(s, 'unknown');
       if (c.say) return done(s, words, c.say);
       run(s, words, c);
