@@ -105,7 +105,7 @@ Glasshouse puts its own filter first in the TV's key handling, so a button it ha
 
 ## Voice assistant
 
-With **Answer "Hey LG"** on, Glasshouse takes over from LG's assistant: say "Hey LG" and a command, such as "open Netflix", "HDMI 2" or "volume 20". A speech-to-text service writes down what you said, and an AI model picks what the TV does. A bar over the picture shows the words and the result. **Live text while speaking** shows the words as they are heard, at the cost of more requests to the speech-to-text service.
+With **Answer "Hey LG"** on, Glasshouse takes over from LG's assistant: say "Hey LG" and a command, such as "open Netflix", "HDMI 2" or "volume 20". The TV is switched off only when asked by name, as "turn yourself off" or "turn the TV off", and never when the sound, the screen or an app is mentioned: "turn the sound off" mutes. A speech-to-text service writes down what you said, and an AI model picks what the TV does. A bar over the picture shows the words and the result. **Live text while speaking** shows the words as they are heard, at the cost of more requests to the speech-to-text service.
 
 Audio goes only to the two addresses set here, and only after "Hey LG". Any service with OpenAI's API works. The defaults are Groq's, whose free tier is enough for a TV: make a key at [console.groq.com](https://console.groq.com) and paste it into the first **Key**. The AI model uses the speech-to-text address and key unless it has its own. Keys are kept on the TV in plain text and never shown again; **Clear** removes one. **Language** is the one you speak.
 

@@ -65,7 +65,28 @@ assert.deepEqual(text.toControl(call('volumeStep', { delta: -5 }), ctx), { actio
 assert.deepEqual(text.toControl(call('mute', { on: true }), ctx), { action: 'mute', value: true });
 assert.deepEqual(text.toControl(call('mute', { on: false }), ctx), { action: 'mute', value: false });
 assert.deepEqual(text.toControl(call('media', { key: 'pause' }), ctx), { action: 'media', value: 'pause' });
-assert.deepEqual(text.toControl(call('powerOff', {}), ctx), { action: 'powerOff', value: null });
+// The TV is switched off only on words that ask for it: a misheard "sesi
+// kapat" (mute) once turned it off.
+function heard(words, lang) { return { apps: apps, inputs: inputs, foregroundApp: fg, words: words, lang: lang || 'tr' }; }
+['Kendini kapat.', 'Hey LG, kendini kapat', 'Televizyonu kapat', "TV'yi kapat", 'Tiviyi kapat lütfen', 'Kapan.', 'kapan artık'].forEach(function (w) {
+  assert.deepEqual(text.toControl(call('powerOff', {}), heard(w)), { action: 'powerOff', value: null }, w);
+});
+['Sesi kapat', 'Sesi kapat.', 'Kapat', 'Ekranı kapat', 'Netflix\'i kapat', 'Bu uygulamayı kapat', 'Kendini kapatma',
+ 'Televizyonun sesini kapat', 'sessize al', ''].forEach(function (w) {
+  assert.strictEqual(text.toControl(call('powerOff', {}), heard(w)), null, w);
+});
+['Turn yourself off', 'Turn off the TV', 'Switch the television off', 'power off', 'Shut down'].forEach(function (w) {
+  assert.deepEqual(text.toControl(call('powerOff', {}), heard(w, 'en')), { action: 'powerOff', value: null }, w);
+});
+['Turn off the sound', 'Turn the volume off', 'Turn off', 'Mute', 'Turn the screen off'].forEach(function (w) {
+  assert.strictEqual(text.toControl(call('powerOff', {}), heard(w, 'en')), null, w);
+});
+assert.deepEqual(text.toControl(call('powerOff', {}), heard('Schalte den Fernseher aus', 'de')), { action: 'powerOff', value: null });
+assert.deepEqual(text.toControl(call('powerOff', {}), heard('Éteins la télé', 'fr')), { action: 'powerOff', value: null });
+assert.deepEqual(text.toControl(call('powerOff', {}), heard('Apaga la tele', 'es')), { action: 'powerOff', value: null });
+assert.deepEqual(text.toControl(call('powerOff', {}), heard('Spegni la TV', 'it')), { action: 'powerOff', value: null });
+assert.strictEqual(text.toControl(call('powerOff', {}), heard('Schalte den Ton aus', 'de')), null);
+assert.strictEqual(text.toControl(call('powerOff', {}), ctx), null, 'no words, no power off');
 assert.deepEqual(text.toControl(call('screenOff', {}), ctx), { action: 'screenOff', value: null });
 // Minutes round to the TV's own steps.
 assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 45 }), ctx), { action: 'sleepTimer', value: '30' });
@@ -121,6 +142,8 @@ assert.ok(/Türkçe|Turkish/.test(text.prompt('tr')));
 assert.ok(/constructor/.test(text.prompt('constructor')));
 assert.ok(!/function/.test(text.prompt('constructor')));
 assert.ok(/English/.test(text.prompt('tr')), 'mixed-language names are expected');
+assert.ok(/never for the sound/.test(tools[7].function.description), tools[7].function.description);
+assert.ok(/Sesi kapat/.test(tools[5].function.description), tools[5].function.description);
 
 console.log('ALL test-voice-text.js assertions passed!');
 

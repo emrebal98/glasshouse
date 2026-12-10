@@ -398,7 +398,7 @@ function decide(s, words) {
     if (gone(s)) return;
     var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
     var ctx = { apps: appsFn(), inputs: inputsFn(), switchableInputs: switchableFn(),
-      foregroundApp: fg && fg !== BAR_APP ? fg : null };
+      foregroundApp: fg && fg !== BAR_APP ? fg : null, words: words, lang: settings().lang || 'en' };
     api.chat(aiSettings(), messages, text.tools(ctx.apps, ctx.inputs, ctx.switchableInputs), function (err, m) {
       if (gone(s)) return;
       if (err) return fail(s, 'network', err.message);

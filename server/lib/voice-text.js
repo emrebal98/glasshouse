@@ -68,10 +68,11 @@ function tools(apps, inputs, switchable) {
     tool('volume', 'Set the volume to a level 0-100.', { level: { type: 'integer' } }, ['level']),
     tool('volumeStep', 'Change the volume by a number of steps, negative is quieter. "A bit" is 5.',
       { delta: { type: 'integer' } }, ['delta']),
-    tool('mute', 'Mute or unmute.', { on: { type: 'boolean' } }, ['on']),
+    tool('mute', 'Mute or unmute the sound. "Sesi kapat" / "turn the sound off" mutes.', { on: { type: 'boolean' } }, ['on']),
     tool('media', 'Control playback.',
       { key: { type: 'string', 'enum': MEDIA_KEYS } }, ['key']),
-    tool('powerOff', 'Turn the TV off.'),
+    tool('powerOff', 'Turn the whole TV off, only when asked to turn the TV itself off ("kendini kapat", ' +
+      '"televizyonu kapat"); never for the sound, the screen or an app.'),
     tool('screenOff', 'Turn only the screen off; sound keeps playing.'),
     tool('sleepTimer', 'Turn the TV off after some minutes; 0 cancels.', { minutes: { type: 'integer' } }, ['minutes']),
     tool('say', 'Answer in one short sentence when no other tool fits.', { text: { type: 'string' } }, ['text'])
@@ -114,8 +115,40 @@ function knownInput(inputs, id, switchable) {
 }
 
 /*
+ * Whether the words ask for the TV itself to switch off. The model once took
+ * "sesi kapat" (mute) for powerOff, and an unwanted power off is the one
+ * command that cannot be taken back by voice, so it also needs the TV, or
+ * the model itself, named with the verb, and no word for the sound, the
+ * screen or an app. A language with no phrases here never powers off by voice.
+ */
+var POWER_PHRASES = {
+  tr: { not: /(^|[^a-zçğıöşü])(ses|ekran|uygulama)/, yes: [
+    /(^|\s)(kendini|kendin|televizyon\S*|tv\S*|t[iı]v[iı]\S*)\s+(\S+\s+)?kapat(?!ma)/,
+    /(^|\s)kapan([\s.!?,]|$)/] },
+  en: { not: /\b(sound|volume|audio|screen|picture|app|mute)\b/, yes: [
+    /\b(turn|switch)\b.*\b(yourself|tv|television|telly)\b.*\boff\b/,
+    /\b(turn|switch)\s+off\s+(the\s+)?(tv|television|telly)\b/,
+    /\bpower\s+off\b/, /\bshut\s*down\b/] },
+  de: { not: /(ton|lautstärke|bildschirm|bild\b|stumm)/, yes: [/(fernseher|fernsehen|tv|dich)\b.*\baus\b/, /(fernseher|tv)\b.*ausschalten/] },
+  fr: { not: /(son\b|volume|écran|ecran)/, yes: [/[ée]tein[sd]?[- ]?(toi\b|(la|le)\s+(t[ée]l[ée]|tv|t[ée]l[ée]viseur))/] },
+  es: { not: /(sonido|volumen|pantalla)/, yes: [/ap[aá]gate\b/, /apaga(r)?\s+(la\s+(tele|tv|televisi[oó]n)|el\s+televisor)/] },
+  it: { not: /(audio|volume|suono|schermo)/, yes: [/\bspegniti\b/, /\bspegni\s+(la\s+(tv|tele|televisione)|il\s+televisore)/] }
+};
+
+function asksPowerOff(words, lang) {
+  var p = Object.prototype.hasOwnProperty.call(POWER_PHRASES, lang) ? POWER_PHRASES[lang] : null;
+  if (!p || typeof words !== 'string') return false;
+  // toLowerCase turns İ into i and a combining dot, and I into i, not ı.
+  var w = clean(words).replace(/İ/g, 'i').replace(/I/g, lang === 'tr' ? 'ı' : 'i').toLowerCase();
+  if (p.not.test(w)) return false;
+  for (var i = 0; i < p.yes.length; i++) if (p.yes[i].test(w)) return true;
+  return false;
+}
+
+/*
  * The model's tool call as a doControl {action, value}, or {say}; null for
- * none. ctx: {apps: [{id, title}], inputs: {id: name}, switchableInputs, foregroundApp}, the
+ * none. ctx: {apps: [{id, title}], inputs: {id: name}, switchableInputs, foregroundApp,
+ * words, lang}, the
  * same lists tools() was given, so an app or input the model made up, or an
  * argument it left out, is no command rather than a guess.
  */
@@ -139,7 +172,7 @@ function toControl(call, ctx) {
       return step ? { action: 'volumeStep', value: step } : null;
     case 'mute': return typeof a.on === 'boolean' ? { action: 'mute', value: a.on } : null;
     case 'media': return MEDIA_KEYS.indexOf(a.key) !== -1 ? { action: 'media', value: a.key } : null;
-    case 'powerOff': return { action: 'powerOff', value: null };
+    case 'powerOff': return asksPowerOff(ctx.words, ctx.lang) ? { action: 'powerOff', value: null } : null;
     case 'screenOff': return { action: 'screenOff', value: null };
     case 'sleepTimer': return isNumber(a.minutes) ? { action: 'sleepTimer', value: sleepValue(a.minutes) } : null;
     case 'say':
