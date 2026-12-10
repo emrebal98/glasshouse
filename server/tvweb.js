@@ -124,6 +124,8 @@ try {
 }
 var telemetry = require('./lib/telemetry');
 var controls = require('./lib/controls');
+var voice = require('./lib/voice');
+var voiceApi = require('./lib/voice-api');
 var pointer = require('./lib/pointer');
 var routes = require('./lib/routes');
 var prometheus = require('./lib/prometheus');
@@ -417,6 +419,16 @@ var CONFIG = {
      * in the usual places. Set it when a rooted client lives somewhere else.
      */
     client: ''
+  },
+
+  // The voice assistant on "Hey LG" (lib/voice). Groq's endpoint and models by default.
+  // An empty ai.url or ai.key falls back to stt's.
+  voice: {
+    enabled: false,
+    liveText: true,
+    lang: 'tr',
+    stt: { url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', key: '' },
+    ai: { url: '', model: 'openai/gpt-oss-120b', key: '' }
   }
 };
 
@@ -446,6 +458,9 @@ function loadConfig() {
       if (fs.existsSync(paths[i])) {
         var raw = fs.readFileSync(paths[i], 'utf8');
         var userConf = JSON.parse(raw);
+        // The merge below is one level deep, so a saved stt or ai object would
+        // replace its defaults whole: keep them to fill in what it lacks.
+        var voiceDefaults = { stt: CONFIG.voice.stt, ai: CONFIG.voice.ai };
         for (var k in userConf) {
           if (typeof userConf[k] === 'object' && userConf[k] !== null && !Array.isArray(userConf[k])) {
             CONFIG[k] = CONFIG[k] || {};
@@ -456,6 +471,13 @@ function loadConfig() {
             CONFIG[k] = userConf[k];
           }
         }
+        ['stt', 'ai'].forEach(function (part) {
+          var saved = CONFIG.voice[part];
+          if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = CONFIG.voice[part] = {};
+          for (var field in voiceDefaults[part]) {
+            if (typeof saved[field] !== 'string') saved[field] = voiceDefaults[part][field];
+          }
+        });
         if (CONFIG.mqtt) {
           var me = CONFIG.mqtt.entities;
           if (!me || typeof me !== 'object') me = CONFIG.mqtt.entities = {};
@@ -1344,7 +1366,35 @@ barPress.init({
   luna: luna,
   foreground: function () { return (liveState.state.snapshot().application || {}).app || ''; }
 });
+/*
+ * Shows the voice bar. Task 10's bar app replaces this body; until then
+ * the bar shows nothing.
+ */
+function openVoiceBar() {}
+
+voiceApi.init({ clientDirs: fetchLib.clientDirs() });
+voice.init({
+  config: CONFIG,
+  luna: luna,
+  subscription: lunaTransport.Subscription,
+  connect: function (p) { return require('net').connect(p); },
+  api: voiceApi,
+  doControl: controls.doControl,
+  keyboardVisible: function () {
+    var kb = liveState.state.snapshot().keyboard;
+    return !!(kb && kb.keyboard_visible === true);
+  },
+  foregroundApp: function (cb) { cb((liveState.state.snapshot().application || {}).app || null); },
+  apps: telemetry.getInstalledApps,
+  inputs: function () { return telemetry.inputNameMap; },
+  services: servicesModule,
+  openBar: openVoiceBar,
+  writeSettings: routes.writeSettings,
+  tmpDir: path.join(path.dirname(CONFIG_FILE), 'voice')
+});
+
 routes.init({
+  voice: voice,
   // Where the gzipped dashboard page is kept between starts.
   stateDir: __dirname,
   barPress: barPress,
@@ -1515,6 +1565,7 @@ if (!CLI_MODE) {
 
 if (!CLI_MODE) servicesModule.startEnforcing();
 if (!CLI_MODE) appDns.start();
+if (!CLI_MODE) voice.start();
 if (!CLI_MODE) appsModule.syncLauncherPort(CONFIG.port);
 if (!CLI_MODE) pushedApps.start();
 // Discovery carries the icons' address once the server is listening.
