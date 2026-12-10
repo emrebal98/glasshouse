@@ -112,7 +112,7 @@ function showTab(name) {
     if (typeof hdmiViewChanged === 'function') hdmiViewChanged();
   }
   if (name === 'apps') { loadApps(); loadCatalog(false); pollInstall(); loadRestoredApps(); }
-  if (name === 'remote') { loadApps(); loadRemotePointer(); }
+  if (name === 'remote') { loadApps(); loadRemotePointer(); loadVoice(); }
   if (name === 'inputs') loadInputs();
   if (name === 'server') checkOnOpen();
   if (name === 'server') loadTvApp();
@@ -161,6 +161,7 @@ loadGame();
 checkPictureTab();
 loadHomeAvailable();
 loadRemoteAvailable();
+loadVoice();
 
 // The menu bar names the tab on show, in the page's language: the strings are
 // put in at DOMContentLoaded, after the first showTab.

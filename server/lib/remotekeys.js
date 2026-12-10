@@ -106,6 +106,12 @@ var HOME_BAR = 'com.tvweb.homebar';
 var HA_BAR = 'com.tvweb.habar';
 var IPTV_APP = 'com.tvweb.iptv';
 var INPUT_BAR_DIR = '/media/developer/apps/usr/palm/applications/' + INPUT_BAR;
+// The voice bar's app (lib/voicebar.js) stays on the TV while the voice
+// assistant is on or off. Restoring the keys (tvwebctl restore-keys, or
+// an uninstall) removes it too; voicebar.open() installs it again at
+// the next "Hey LG".
+var VOICE_BAR = 'com.tvweb.voicebar';
+var VOICE_BAR_DIR = '/media/developer/apps/usr/palm/applications/' + VOICE_BAR;
 // The separate app earlier Glasshouse Home builds installed, now removed; a key
 // still set to it opened nothing, and is moved to HOME_APP at start.
 var LEGACY_HOME_APP = 'com.tvweb.home';
@@ -1849,6 +1855,15 @@ function applyFilterTableNow(cb, mapOverride) {
   });
 }
 
+// Whether a set key needs LG's service id (a NATIVE_SERVICE_KEYS value) off,
+// so that lib/voice leaves it off when the voice assistant goes off.
+function wantsServiceOff(id) {
+  var map = readMap();
+  return Object.keys(NATIVE_SERVICE_KEYS).some(function (key) {
+    return NATIVE_SERVICE_KEYS[key] === id && Object.prototype.hasOwnProperty.call(map, key);
+  });
+}
+
 /*
  * Switches off each of LG's services a set key needs off, and back on each
  * one Glasshouse switched off that no set key needs now. lg.services records
@@ -3159,17 +3174,19 @@ function restoreKeys(done, native) {
   // Glasshouse Bar's app stays while it is the launcher: lib/homebar removes it then.
   var homeBarGoes = opensHomeBar() && !homeBarLauncherFn();
   var haBarGoes = opensHaBar() && !haBarKeptFn();
+  var voiceBarGoes = fs.existsSync(VOICE_BAR_DIR);
   function cb(ok) {
     if (ok) {
       followColorButtons({});
       followChannelButtons({});
     }
-    if (!lunaFn || (!barThere && !homeBarGoes && !haBarGoes)) return done(ok);
-    var left = (barThere ? 1 : 0) + (homeBarGoes ? 1 : 0) + (haBarGoes ? 1 : 0);
+    if (!lunaFn || (!barThere && !homeBarGoes && !haBarGoes && !voiceBarGoes)) return done(ok);
+    var left = (barThere ? 1 : 0) + (homeBarGoes ? 1 : 0) + (haBarGoes ? 1 : 0) + (voiceBarGoes ? 1 : 0);
     var one = function () { if (--left === 0) done(ok); };
     if (barThere) lunaFn('com.webos.appInstallService/dev/remove', { id: INPUT_BAR }, one);
     if (homeBarGoes) lunaFn('com.webos.appInstallService/dev/remove', { id: HOME_BAR }, one);
     if (haBarGoes) lunaFn('com.webos.appInstallService/dev/remove', { id: HA_BAR }, one);
+    if (voiceBarGoes) lunaFn('com.webos.appInstallService/dev/remove', { id: VOICE_BAR }, one);
   }
   if (native || fs.existsSync(lgFile()) || guidePatch.holdsKeys()) {
     if (!lunaFn) return cb(false);
@@ -3282,6 +3299,7 @@ module.exports = {
   isFollowingLog: function () { return following; },
   RECHECK_MS: RECHECK_MS,
   restore: restore,
+  wantsServiceOff: wantsServiceOff,
   filterSource: filterSource,
   KEYS: KEYS,
   readKeyTable: readKeyTable,

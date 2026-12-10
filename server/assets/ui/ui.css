@@ -1483,6 +1483,9 @@ button.apps-kpi.on .apps-kpi-lbl{color:var(--w90)}
 .cfg-f input:focus{border-color:var(--w100)}
 .cfg-f input::placeholder{color:var(--w60)}
 .cfg-f .hint{font-size:14px;color:var(--w60);line-height:1.45}
+/* The voice section's lone fields keep a column's width rather than the row's. */
+#disc-voice .cfg-grid{grid-template-columns:repeat(auto-fill,minmax(min(232px,100%),1fr))}
+#voice-test-field{grid-column:1/-1;max-width:560px}
 /* The blocker's tiers and the advertising ID's actions: a label wraps rather than
    spilling out, a button too narrow for its longest word moves to the next line,
    and one left on a line of its own takes the line. */

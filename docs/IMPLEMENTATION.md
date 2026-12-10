@@ -1285,6 +1285,39 @@ What the [Remote](dashboard/remote.md#webos-11) page sums up, button by button:
 * **?:** press and hold are set separately, and it cannot be set to Nothing. A streaming button set to Nothing shows LG's "This function is not supported" notice.
 * **Ivi, Okko, Kinopoisk and LG Shop** are offered under Streaming buttons when LG enables their assignments; they can open an app or input, do nothing, or be As LG has it.
 
+## The voice assistant
+
+The [voice assistant](dashboard/remote.md) answers "Hey LG" with a model of the
+owner's choosing. `lib/voice.js` holds the session, `voice-audio.js` reads the
+microphone's stream and finds speech in it, `voice-text.js` cleans a transcript
+and maps a model's tool call to a control, `voice-api.js` makes the
+speech-to-text and chat requests, and `lib/voicebar.js` installs and shows
+Glasshouse Voice (`com.tvweb.voicebar`), the pill over the picture.
+
+The flow: the wake word is read from the log (`NL_FARVOICE_TRIGGER`, which
+`voiceinput` writes with LG's assistant off, see
+[TV-RESEARCH](development/TV-RESEARCH.md#the-far-field-microphone-and-hey-lg-oled55c34la-webos-1120)).
+`voiceinput/startStreaming` opens its socket, channel 0 of the 5 goes to the
+detector, and the speech goes to curl for transcription, with live partial
+words if the owner asked for them. Only 0.4 s of the wait before speech is
+kept, and partials start after 1.2 s of speech: Whisper makes up a line
+("Altyazı M.K.") for silence or a fragment, and such lines are not shown.
+English app names in a Turkish sentence come back spelt as they sound
+("Yutub"); the chat prompt says so and the model matches them by sound. Giving
+Whisper the app names as its `prompt` made it worse on unclear audio, writing
+the prompt back instead of the words. What was heard and the
+tool chosen are logged to `tvweb.log`. The bar plays the start sound, named in its launch parameters since its event stream opens only after launch, so dictation, which opens no bar, has none. About 0.45 s later, once the chime has played, the TV's sound is lowered to a quarter or muted through `doControl`, and set back when listening ends, before the command runs, so "volume 20" is not undone. The chat prompt names what is on screen (Live TV with its channel from `apiadapter/tv/getCurrentChannel`, an input, an app), so a vague "next" is a channel in Live TV and a skip in an app; with channels on Glasshouse Home's list, a `channel` tool tunes one by number or name with `apiadapter/tv/openChannel`. When the TV's keyboard is up the text is
+typed through `sendText`; otherwise a chat request with tools turns it into a
+Glasshouse control, run through `doControl`.
+
+Stopping LG's voiceconductor while this is on is recorded in
+`config.voice.stoppedConductor`, so Glasshouse restarts it only when it was
+the one that stopped it. A session ends 30 seconds after "Hey LG" whatever
+happens.
+
+The keys are kept in `config.json` (mode 0600), are never sent to the
+browser, and reach curl on its stdin so they do not show in a process list.
+
 ## The input bar
 
 The [input bar](dashboard/inputs.md#glasshouse-input-bar) is a web app of its own,

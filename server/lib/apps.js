@@ -51,6 +51,7 @@ var PROTECTED_APP_IDS = {
   'com.tvweb.habar': true,
   'com.tvweb.iptv': true,
   'com.tvweb.wakefocus': true,
+  'com.tvweb.voicebar': true,
   'org.webosbrew.hbchannel': true,
   'com.webos.app.livetv': true,
   'com.palm.app.settings': true,

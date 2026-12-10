@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glasshouse Voice</title>
+<style>
+@font-face{font-family:'Manrope';src:url('/assets/fonts/Manrope-Regular.ttf') format('truetype');font-weight:400}
+*{margin:0;padding:0;box-sizing:border-box}
+/* The window is an overlay over the picture: only the pill is drawn. The
+   picture is on its own plane under the window, so there is nothing for a
+   backdrop blur to blur; the pill is a solid dark glass instead. */
+html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font-family:'Manrope',sans-serif;color:#fff;cursor:none;-webkit-user-select:none;user-select:none}
+
+#pill{position:absolute;left:50%;bottom:120px;height:96px;width:360px;border-radius:48px;overflow:hidden;
+  display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding:0 40px 0 26px;
+  background:rgba(20,21,25,.9);
+  background-image:-webkit-linear-gradient(top,rgba(255,255,255,.07),rgba(255,255,255,0) 60%);
+  background-image:linear-gradient(to bottom,rgba(255,255,255,.07),rgba(255,255,255,0) 60%);
+  box-shadow:0 22px 60px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.09),inset 0 1px 0 rgba(255,255,255,.12);
+  opacity:0;-webkit-transform:translate(-50%,44px) scale(.94);transform:translate(-50%,44px) scale(.94);
+  -webkit-transition:opacity .28s ease,-webkit-transform .42s cubic-bezier(.2,.9,.25,1),width .42s cubic-bezier(.2,.9,.25,1);
+  transition:opacity .28s ease,transform .42s cubic-bezier(.2,.9,.25,1),width .42s cubic-bezier(.2,.9,.25,1)}
+#pill.on{opacity:1;-webkit-transform:translate(-50%,0) scale(1);transform:translate(-50%,0) scale(1)}
+#pill.leaving{opacity:0;-webkit-transform:translate(-50%,56px) scale(.97);transform:translate(-50%,56px) scale(.97);
+  -webkit-transition:opacity .3s ease,-webkit-transform .36s cubic-bezier(.5,0,.75,0);transition:opacity .3s ease,transform .36s cubic-bezier(.5,0,.75,0)}
+
+/* The mark at the left: the microphone's dot, then a check or a cross. */
+.lead{position:relative;-webkit-flex:none;flex:none;width:44px;height:44px}
+.dot,.halo,.mark{position:absolute;left:50%;top:50%;border-radius:50%}
+.dot{width:18px;height:18px;margin:-9px 0 0 -9px;background:#4ae37b;
+  box-shadow:0 0 14px rgba(74,227,123,.85),0 0 32px rgba(74,227,123,.45);
+  -webkit-transition:opacity .25s ease,-webkit-transform .3s ease,background-color .3s ease;transition:opacity .25s ease,transform .3s ease,background-color .3s ease}
+.halo{width:18px;height:18px;margin:-9px 0 0 -9px;background:rgba(74,227,123,.5);opacity:0;
+  -webkit-animation:halo 1.8s ease-out infinite;animation:halo 1.8s ease-out infinite}
+.halo.h2{-webkit-animation-delay:.9s;animation-delay:.9s}
+@-webkit-keyframes halo{0%{opacity:.55;-webkit-transform:scale(1)}100%{opacity:0;-webkit-transform:scale(2.6)}}
+@keyframes halo{0%{opacity:.55;transform:scale(1)}100%{opacity:0;transform:scale(2.6)}}
+.s-sending .dot{background:#e9ecf2;box-shadow:0 0 14px rgba(233,236,242,.6),0 0 30px rgba(233,236,242,.25);
+  -webkit-animation:breathe 1.2s ease-in-out infinite;animation:breathe 1.2s ease-in-out infinite}
+.s-sending .halo{display:none}
+@-webkit-keyframes breathe{0%,100%{-webkit-transform:scale(.8);opacity:.7}50%{-webkit-transform:scale(1.1);opacity:1}}
+@keyframes breathe{0%,100%{transform:scale(.8);opacity:.7}50%{transform:scale(1.1);opacity:1}}
+.s-done .dot,.s-error .dot,.s-done .halo,.s-error .halo{opacity:0;-webkit-transform:scale(.3);transform:scale(.3);-webkit-animation:none;animation:none}
+
+.mark{width:44px;height:44px;margin:-22px 0 0 -22px;opacity:0;-webkit-transform:scale(.4);transform:scale(.4);
+  -webkit-transition:opacity .22s ease,-webkit-transform .4s cubic-bezier(.3,1.6,.5,1);transition:opacity .22s ease,transform .4s cubic-bezier(.3,1.6,.5,1)}
+.mark svg{display:block;width:44px;height:44px}
+.mark.ok{background:#30d158;box-shadow:0 0 22px rgba(48,209,88,.45)}
+.mark.no{background:#ff5e3a;box-shadow:0 0 22px rgba(255,94,58,.4)}
+.mark path{fill:none;stroke:#fff;stroke-width:4.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;stroke-dashoffset:40}
+.s-done .mark.ok,.s-error .mark.no{opacity:1;-webkit-transform:scale(1);transform:scale(1)}
+.s-done .mark.ok path,.s-error .mark.no path{-webkit-animation:draw .38s .12s ease-out forwards;animation:draw .38s .12s ease-out forwards}
+@-webkit-keyframes draw{to{stroke-dashoffset:0}}
+@keyframes draw{to{stroke-dashoffset:0}}
+
+/* Seven bars, scaled to the microphone's level as it comes. */
+.wave{-webkit-flex:none;flex:none;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;height:56px;width:86px;margin-left:16px;overflow:hidden;
+  -webkit-transition:width .36s cubic-bezier(.2,.9,.25,1),margin .36s cubic-bezier(.2,.9,.25,1),opacity .2s ease;transition:width .36s cubic-bezier(.2,.9,.25,1),margin .36s cubic-bezier(.2,.9,.25,1),opacity .2s ease}
+.bar{-webkit-flex:none;flex:none;width:6px;height:48px;margin-right:6px;border-radius:3px;background:#fff;opacity:.92;
+  -webkit-transform:scaleY(.16);transform:scaleY(.16);-webkit-transition:-webkit-transform .11s ease-out;transition:transform .11s ease-out}
+.bar:last-child{margin-right:0}
+.wave.idle .bar{-webkit-animation:idle 1.3s ease-in-out infinite;animation:idle 1.3s ease-in-out infinite}
+@-webkit-keyframes idle{0%,100%{-webkit-transform:scaleY(.16)}50%{-webkit-transform:scaleY(.42)}}
+@keyframes idle{0%,100%{transform:scaleY(.16)}50%{transform:scaleY(.42)}}
+.s-sending .bar{opacity:.55;-webkit-animation:busy 1s ease-in-out infinite;animation:busy 1s ease-in-out infinite}
+@-webkit-keyframes busy{0%,100%{-webkit-transform:scaleY(.14)}35%{-webkit-transform:scaleY(.5)}70%{-webkit-transform:scaleY(.14)}}
+@keyframes busy{0%,100%{transform:scaleY(.14)}35%{transform:scaleY(.5)}70%{transform:scaleY(.14)}}
+.b2{-webkit-animation-delay:.08s!important;animation-delay:.08s!important}
+.b3{-webkit-animation-delay:.16s!important;animation-delay:.16s!important}
+.b4{-webkit-animation-delay:.24s!important;animation-delay:.24s!important}
+.b5{-webkit-animation-delay:.32s!important;animation-delay:.32s!important}
+.b6{-webkit-animation-delay:.4s!important;animation-delay:.4s!important}
+.b7{-webkit-animation-delay:.48s!important;animation-delay:.48s!important}
+.s-done .wave,.s-error .wave{width:0;margin-left:0;opacity:0}
+
+/* What was heard, then what was done. */
+.txt{position:relative;-webkit-flex:1 1 auto;flex:1 1 auto;margin-left:24px;white-space:nowrap;overflow:hidden;font-size:34px;line-height:96px;letter-spacing:.2px;color:#fff;
+  -webkit-transition:color .3s ease;transition:color .3s ease}
+.txt.hint{color:rgba(255,255,255,.55)}
+.s-sending .txt{color:rgba(255,255,255,.78)}
+.s-error .txt{color:#ffd9cf}
+.txt.fresh{-webkit-animation:textIn .34s ease-out;animation:textIn .34s ease-out}
+@-webkit-keyframes textIn{from{opacity:0;-webkit-transform:translateY(6px)}to{opacity:1;-webkit-transform:none}}
+@keyframes textIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* Sending: a sheen across the pill. */
+.sheen{position:absolute;top:0;bottom:0;left:0;width:38%;opacity:0;pointer-events:none;
+  background:-webkit-linear-gradient(left,rgba(255,255,255,0),rgba(255,255,255,.16) 50%,rgba(255,255,255,0));
+  background:linear-gradient(to right,rgba(255,255,255,0),rgba(255,255,255,.16) 50%,rgba(255,255,255,0));
+  -webkit-transform:translateX(-120%) skewX(-18deg);transform:translateX(-120%) skewX(-18deg)}
+.s-sending .sheen{opacity:1;-webkit-animation:sheen 1.5s cubic-bezier(.45,0,.55,1) infinite;animation:sheen 1.5s cubic-bezier(.45,0,.55,1) infinite}
+@-webkit-keyframes sheen{from{-webkit-transform:translateX(-120%) skewX(-18deg)}to{-webkit-transform:translateX(285%) skewX(-18deg)}}
+@keyframes sheen{from{transform:translateX(-120%) skewX(-18deg)}to{transform:translateX(285%) skewX(-18deg)}}
+
+#measure{position:absolute;left:-4000px;top:0;visibility:hidden;white-space:nowrap;font-size:34px;letter-spacing:.2px}
+</style>
+</head>
+<body>
+<div id="pill">
+  <div class="sheen"></div>
+  <div class="lead">
+    <div class="halo"></div><div class="halo h2"></div><div class="dot"></div>
+    <div class="mark ok"><svg viewBox="0 0 44 44"><path d="M13.5 22.8l5.6 5.6 11.4-12.2"/></svg></div>
+    <div class="mark no"><svg viewBox="0 0 44 44"><path d="M22 12.5v12.2M22 31.2v.4"/></svg></div>
+  </div>
+  <div class="wave idle" id="wave"><div class="bar b1"></div><div class="bar b2"></div><div class="bar b3"></div><div class="bar b4"></div><div class="bar b5"></div><div class="bar b6"></div><div class="bar b7"></div></div>
+  <div class="txt hint" id="txt"></div>
+</div>
+<span id="measure"></span>
+<script>
+/*
+ * Glasshouse Voice (lib/voice.js, lib/voicebar.js): the pill at the bottom of
+ * the screen while the voice assistant listens, thinks and answers. It reads
+ * /api/voice/events while it is up: listening, level (the microphone's RMS,
+ * every 80 ms), speech, partial (live text), sending (speech over), then done,
+ * error or cancelled. Back cancels.
+ *
+ * The app is kept preloaded and shown by a relaunch carrying { voice, words }:
+ * words is the pill's text in the TV's menu language (lib/voicebar words).
+ * ?demo=1 plays a made-up session, to see the pill away from a TV.
+ *
+ * Strict ES5: the TV's own browser runs it.
+ */
+(function () {
+  var HOLD_DONE_MS = 1500;
+  var HOLD_ERROR_MS = 1800;
+  var QUIET_CLOSE_MS = 35000;
+  var IDLE_AFTER_MS = 450;
+  // The pill's sides, and the widest it gets: 60% of the screen.
+  var PAD_LEFT = 26, PAD_RIGHT = 40, LEAD = 44, WAVE = 86 + 16, TEXT_GAP = 24, MAX_WIDTH = 1152, MIN_WIDTH = 300;
+  // Bar heights across the wave, so the middle moves most.
+  var SHAPE = [0.5, 0.72, 0.9, 1, 0.9, 0.72, 0.5];
+  var ENGLISH = {
+    listening: 'Listening…', sending: 'Thinking…', done: 'Done',
+    opening: 'Opening {name}', switching: 'Switching to {name}', liveTv: 'Live TV', closing: 'Closing the app',
+    volume: 'Volume {value}', volumeUp: 'Volume up', volumeDown: 'Volume down', channelUp: 'Next channel', channelDown: 'Previous channel', home: 'Home', muted: 'Sound off', unmuted: 'Sound on',
+    play: 'Playing', pause: 'Paused', stop: 'Stopped', fastForward: 'Fast forward', rewind: 'Rewind',
+    powerOff: 'Turning off', screenOff: 'Screen off', sleepOff: 'Sleep timer off', sleep: 'Turning off in {minutes} min',
+    nospeech: 'Did not hear anything', network: 'Could not reach the voice service', unknown: 'Did not understand',
+    control: 'The TV did not do it', timeout: 'Took too long', mic: 'The microphone did not start'
+  };
+
+  var pill = document.getElementById('pill');
+  var txt = document.getElementById('txt');
+  var wave = document.getElementById('wave');
+  var measureEl = document.getElementById('measure');
+  var bars = wave.getElementsByTagName('div');
+  var words = {};
+  var state = '', shown = false, closing = false;
+  var stream = null, quietTimer = null, holdTimer = null, idleTimer = null, leaveTimer = null;
+  var demo = /[?&]demo=1/.test(location.search);
+
+  function word(key, vars) {
+    var s = Object.prototype.hasOwnProperty.call(words, key) && typeof words[key] === 'string' && words[key] ? words[key] : ENGLISH[key] || '';
+    if (vars) {
+      s = s.replace(/\{(\w+)\}/g, function (m, k) { return vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m; });
+    }
+    return s;
+  }
+
+  function hidden() { return document.hidden === true || document.webkitHidden === true; }
+
+  function launchInfo(ev) {
+    var p = ev && ev.detail;
+    if (!p || typeof p !== 'object') {
+      try { p = JSON.parse((window.PalmSystem && window.PalmSystem.launchParams) || '{}'); } catch (e) { p = {}; }
+    }
+    return p || {};
+  }
+
+  // ---- width and text -----------------------------------------------------
+
+  function textWidth(s) {
+    measureEl.textContent = s;
+    return Math.ceil(measureEl.getBoundingClientRect().width);
+  }
+
+  // The text that fits in room px: live text loses its start, so the newest
+  // words stay; an answer loses its end.
+  function fitted(s, room, keepEnd) {
+    if (textWidth(s) <= room) return s;
+    var out = s;
+    if (keepEnd) {
+      var parts = s.split(' ');
+      while (parts.length > 1 && textWidth('… ' + parts.join(' ')) > room) parts.shift();
+      out = parts.join(' ');
+      while (out.length > 1 && textWidth('…' + out) > room) out = out.slice(1);
+      return (parts.length > 1 || out !== s ? '…' : '') + out;
+    }
+    while (out.length > 1 && textWidth(out + '…') > room) out = out.slice(0, -1);
+    return out.replace(/\s+$/, '') + '…';
+  }
+
+  function setText(s, opts) {
+    opts = opts || {};
+    var leadW = PAD_LEFT + LEAD + (state === 'done' || state === 'error' ? 0 : WAVE) + TEXT_GAP;
+    var room = MAX_WIDTH - leadW - PAD_RIGHT;
+    var shownText = fitted(s, room, !!opts.keepEnd);
+    var w = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, leadW + textWidth(shownText) + PAD_RIGHT + 2));
+    txt.className = 'txt' + (opts.hint ? ' hint' : '');
+    if (opts.fresh) {
+      void txt.offsetWidth;
+      txt.className += ' fresh';
+    }
+    txt.textContent = shownText;
+    pill.style.width = w + 'px';
+  }
+
+  // ---- states -------------------------------------------------------------
+
+  var lastHeard = '';
+
+  function setState(s) {
+    state = s;
+    pill.className = (shown ? 'on ' : '') + 's-' + s;
+  }
+
+  function level(v) {
+    if (state !== 'listening') return;
+    // The detector counts 200 as speech; a voice across the room peaks near 1000.
+    var n = Math.max(0, Math.min(1, (v - 60) / 900));
+    n = Math.sqrt(n);
+    wave.className = 'wave';
+    for (var i = 0; i < bars.length; i++) {
+      var h = 0.16 + 0.84 * n * SHAPE[i] * (0.7 + Math.random() * 0.45);
+      h = Math.min(1, h);
+      bars[i].style.webkitTransform = 'scaleY(' + h.toFixed(3) + ')';
+      bars[i].style.transform = 'scaleY(' + h.toFixed(3) + ')';
+    }
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(restBars, IDLE_AFTER_MS);
+  }
+
+  // No level for a while: the bars breathe on their own.
+  function restBars() {
+    for (var i = 0; i < bars.length; i++) { bars[i].style.webkitTransform = ''; bars[i].style.transform = ''; }
+    wave.className = 'wave idle';
+  }
+
+  function listening() {
+    lastHeard = '';
+    setState('listening');
+    restBars();
+    setText(word('listening'), { hint: true, fresh: true });
+  }
+
+  function partial(s) {
+    if (state !== 'listening' || !s) return;
+    var first = !lastHeard;
+    lastHeard = s;
+    setText(s, { fresh: first, keepEnd: true });
+  }
+
+  function sending() {
+    if (state === 'done' || state === 'error') return;
+    clearTimeout(idleTimer);
+    restBars();
+    setState('sending');
+    if (lastHeard) setText(lastHeard, { keepEnd: true });
+    else setText(word('sending'), { hint: true, fresh: true });
+  }
+
+  // What the TV did, in a few words.
+  function result(e) {
+    if (e.answer) return e.answer;
+    var v = e.value;
+    switch (e.action) {
+      case 'launch_app': return word('opening', { name: e.name || v });
+      case 'input': return word('switching', { name: e.name || (v === 'livetv' ? word('liveTv') : v) });
+      case 'openChannel': return word('switching', { name: e.name || v });
+      case 'channel': return word(v === 'down' ? 'channelDown' : 'channelUp');
+      case 'closeApp': return word('closing');
+      case 'rcu': return v === 'home' ? word('home') : word('done');
+      case 'volume': return word('volume', { value: v });
+      case 'volumeStep': return word(v > 0 ? 'volumeUp' : 'volumeDown');
+      case 'mute': return word(v ? 'muted' : 'unmuted');
+      case 'media': return ENGLISH[v] ? word(v) : word('done');
+      case 'powerOff': return word('powerOff');
+      case 'screenOff': return word('screenOff');
+      case 'sleepTimer': return v === 'off' ? word('sleepOff') : word('sleep', { minutes: v });
+    }
+    return word('done');
+  }
+
+  function finished(e) {
+    setState('done');
+    setText(result(e), { keepEnd: false, fresh: true });
+    hold(HOLD_DONE_MS);
+  }
+
+  function failed(e) {
+    setState('error');
+    var known = e.reason && ENGLISH[e.reason] && e.reason !== 'listening';
+    setText(known ? word(e.reason) : (e.message || word('unknown')), { fresh: true });
+    hold(HOLD_ERROR_MS);
+  }
+
+  function hold(ms) {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(leave, ms);
+  }
+
+  function heard(e) {
+    if (!e || typeof e.state !== 'string' || closing) return;
+    quiet();
+    switch (e.state) {
+      // A new session while the last one's result is held: the hold must not close it.
+      case 'listening': clearTimeout(holdTimer); if (state !== 'listening') listening(); break;
+      case 'level': level(Number(e.level) || 0); break;
+      case 'partial': partial(typeof e.text === 'string' ? e.text : ''); break;
+      case 'sending': sending(); break;
+      case 'done': finished(e); break;
+      case 'error': failed(e); break;
+      case 'cancelled': leave(true); break;
+    }
+  }
+
+  // ---- the stream ---------------------------------------------------------
+
+  function connect() {
+    disconnect();
+    if (demo || !window.EventSource) return;
+    // EventSource reconnects by itself after a drop (the server sends retry: 1500).
+    stream = new EventSource('/api/voice/events');
+    stream.onmessage = function (m) {
+      var e = null;
+      try { e = JSON.parse(m.data); } catch (x) {}
+      heard(e);
+    };
+  }
+  function disconnect() {
+    if (stream) { try { stream.close(); } catch (e) {} stream = null; }
+  }
+
+  // Nothing heard for longer than a session lasts: the server is gone.
+  function quiet() {
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(function () { leave(); }, QUIET_CLOSE_MS);
+  }
+
+  function request(method, path, body) {
+    var x = new XMLHttpRequest();
+    x.open(method, path, true);
+    x.timeout = 4000;
+    if (body) x.setRequestHeader('Content-Type', 'application/json');
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  // ---- showing and closing ------------------------------------------------
+
+  // The chime as listening starts. A sound that cannot play is skipped.
+  var SOUNDS = { chime: 1, click: 1, rollover: 1 };
+  var chimeAudio = null, chimeName = null;
+  function chime(name) {
+    if (!SOUNDS[name] || !window.Audio) return;
+    try {
+      if (!chimeAudio || chimeName !== name) {
+        chimeAudio = new Audio('/api/voice/sound?name=' + name);
+        chimeName = name;
+      }
+      chimeAudio.currentTime = 0;
+      var played = chimeAudio.play();
+      if (played && played['catch']) played['catch'](function () {});
+    } catch (e) {}
+  }
+
+  function show(p) {
+    if (p && p.words && typeof p.words === 'object') words = p.words;
+    if (p) chime(p.sound);
+    clearTimeout(holdTimer);
+    clearTimeout(leaveTimer);
+    closing = false;
+    shown = true;
+    listening();
+    // Drawn off-screen first, so the entry slides in from below.
+    pill.className = 's-listening';
+    void pill.offsetWidth;
+    pill.className = 'on s-listening';
+    quiet();
+    connect();
+  }
+
+  function leave(now) {
+    if (closing) return;
+    closing = true;
+    clearTimeout(holdTimer);
+    clearTimeout(quietTimer);
+    clearTimeout(idleTimer);
+    disconnect();
+    pill.className = 'leaving s-' + state;
+    leaveTimer = setTimeout(function () {
+      shown = false;
+      if (demo) return;
+      window.close();
+    }, now ? 160 : 380);
+  }
+
+  function cancel() {
+    if (state === 'listening' || state === 'sending') request('POST', '/api/voice/cancel', {});
+    leave(true);
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (!shown || closing) return;
+    if (e.keyCode === 461 || e.keyCode === 27) {
+      e.preventDefault();
+      cancel();
+    }
+  }, true);
+
+  document.addEventListener('webOSRelaunch', function (ev) {
+    var p = launchInfo(ev);
+    if (p.preload) return;
+    show(p);
+  }, true);
+
+  // ---- a made-up session, for ?demo=1 ----------------------------------------
+
+  function playDemo() {
+    var said = (/[?&]say=([^&]+)/.exec(location.search) || [])[1];
+    said = said ? decodeURIComponent(said.replace(/\+/g, ' ')) : 'Open Netflix';
+    var stop = (/[?&]stop=(\w+)/.exec(location.search) || [])[1] || '';
+    var spoken = said.split(' ');
+    var steps = [[0, { state: 'listening' }]];
+    var t, i;
+    for (t = 200; t < 1100; t += 80) steps.push([t, { state: 'level', level: 40 + Math.random() * 40 }]);
+    for (t = 1100; t < 3300; t += 80) steps.push([t, { state: 'level', level: 250 + Math.random() * 900 }]);
+    for (i = 1; i <= spoken.length; i++) steps.push([1400 + i * 1600 / spoken.length, { state: 'partial', text: spoken.slice(0, i).join(' ') }]);
+    steps.push([3400, { state: 'sending' }]);
+    var outcome = /[?&]error=(\w+)/.exec(location.search);
+    steps.push([4900, outcome ? { state: 'error', reason: outcome[1] } :
+      { state: 'done', text: said, answer: null, action: 'launch_app', value: 'netflix', name: 'Netflix' }]);
+    var stopAt = { listening: 900, partial: 2700, sending: 4300, done: 5600, error: 5600 }[stop];
+    show(launchInfo(null));
+    steps.forEach(function (s) {
+      if (stopAt !== undefined && s[0] > stopAt) return;
+      setTimeout(function () { heard(s[1]); }, s[0]);
+    });
+    // A still at the state asked for: the bars held, the pill kept up.
+    if (stopAt !== undefined) setTimeout(function () { clearTimeout(holdTimer); clearTimeout(quietTimer); clearTimeout(idleTimer); }, stopAt + 20);
+  }
+
+  // ---- start --------------------------------------------------------------
+
+  var first = launchInfo(null);
+  if (demo) playDemo();
+  else if (first.preload || /[?&]preload=1/.test(location.search) || (!first.voice && hidden())) setState('listening');
+  else show(first);
+})();
+</script>
+</body>
+</html>

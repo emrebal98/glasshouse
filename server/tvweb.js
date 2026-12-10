@@ -124,6 +124,9 @@ try {
 }
 var telemetry = require('./lib/telemetry');
 var controls = require('./lib/controls');
+var voice = require('./lib/voice');
+var voicebar = require('./lib/voicebar');
+var voiceApi = require('./lib/voice-api');
 var pointer = require('./lib/pointer');
 var routes = require('./lib/routes');
 var prometheus = require('./lib/prometheus');
@@ -417,6 +420,20 @@ var CONFIG = {
      * in the usual places. Set it when a rooted client lives somewhere else.
      */
     client: ''
+  },
+
+  // The voice assistant on "Hey LG" (lib/voice). Groq's endpoint and models by default.
+  // An empty ai.url or ai.key falls back to stt's.
+  voice: {
+    enabled: false,
+    liveText: true,
+    lang: 'tr',
+    // A chime as listening starts (off, chime, click, rollover), and the TV's
+    // sound meanwhile: off, lower (to a quarter) or mute.
+    sound: 'chime',
+    duck: 'lower',
+    stt: { url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', key: '' },
+    ai: { url: '', model: 'openai/gpt-oss-120b', key: '' }
   }
 };
 
@@ -446,6 +463,9 @@ function loadConfig() {
       if (fs.existsSync(paths[i])) {
         var raw = fs.readFileSync(paths[i], 'utf8');
         var userConf = JSON.parse(raw);
+        // The merge below is one level deep, so a saved stt or ai object would
+        // replace its defaults whole: keep them to fill in what it lacks.
+        var voiceDefaults = { stt: CONFIG.voice.stt, ai: CONFIG.voice.ai };
         for (var k in userConf) {
           if (typeof userConf[k] === 'object' && userConf[k] !== null && !Array.isArray(userConf[k])) {
             CONFIG[k] = CONFIG[k] || {};
@@ -456,6 +476,13 @@ function loadConfig() {
             CONFIG[k] = userConf[k];
           }
         }
+        ['stt', 'ai'].forEach(function (part) {
+          var saved = CONFIG.voice[part];
+          if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = CONFIG.voice[part] = {};
+          for (var field in voiceDefaults[part]) {
+            if (typeof saved[field] !== 'string') saved[field] = voiceDefaults[part][field];
+          }
+        });
         if (CONFIG.mqtt) {
           var me = CONFIG.mqtt.entities;
           if (!me || typeof me !== 'object') me = CONFIG.mqtt.entities = {};
@@ -1184,6 +1211,9 @@ function checkHomebrewChannelApp() {
       // The live owner stops the guard and verifies recovery before any file disappears.
       remoteKeys.restore(function (keys) {
         if (!keys) return console.error('uninstall: remote key restore failed; server kept for retry');
+        // LG's assistant, where the voice assistant stopped it; best effort, as for Quick Access.
+        voice.restoreConductor(function (voiceOk) {
+        if (!voiceOk) console.error('uninstall: LG\'s voice assistant could not be started again');
         forgetHomeAssistant(function () {
           // LG's block list outlives the server, so its entries come off it first.
           servicesModule.releaseBlocked();
@@ -1197,6 +1227,7 @@ function checkHomebrewChannelApp() {
             'rm -f /var/lib/webosbrew/tvweb-boot.log /var/lib/webosbrew/tvweb-boot.log.old'
           ], { detached: true, stdio: 'ignore' }).unref();
         });
+        });
       });
       });
     });
@@ -1206,7 +1237,7 @@ function checkHomebrewChannelApp() {
 // appDir: another app the same script installs, Glasshouse Home's.
 function tvApp(action, cb, appDir) {
   if (installer.isWorking()) {
-    return cb({ ok: false, error: msg('srv.install.busy.tvApp', 'an install is in progress; try again when it has finished') });
+    return cb({ ok: false, busy: true, error: msg('srv.install.busy.tvApp', 'an install is in progress; try again when it has finished') });
   }
   var script = assetPath('dashboard-app/install-app.sh');
   if (!script) return cb({ ok: true, supported: false, installed: false });
@@ -1352,7 +1383,55 @@ barPress.init({
   luna: luna,
   foreground: function () { return (liveState.state.snapshot().application || {}).app || ''; }
 });
+voicebar.init({
+  luna: luna,
+  app: function (action, cb) { tvApp(action, cb, 'voicebar-app'); },
+  wanted: function () { return voice.enabled(); },
+  on: function () { return !liveState || (liveState.state.snapshot().power || {}).systemOn !== false; },
+  locale: clockFormat.qtLocale
+});
+
+// The app in front before the voice bar, should the bar ever be reported as
+// in front: closeApp must close what the owner was watching, not the bar.
+var voiceLastApp = null;
+liveState.state.onChange(function (ev) {
+  if (ev.group === 'application' && ev.key === 'app_id' && ev.value !== voicebar.APP) voiceLastApp = ev.value || null;
+});
+
+voiceApi.init({ clientDirs: fetchLib.clientDirs() });
+voice.init({
+  config: CONFIG,
+  luna: luna,
+  subscription: lunaTransport.Subscription,
+  connect: function (p) { return require('net').connect(p); },
+  api: voiceApi,
+  doControl: controls.doControl,
+  keyboardVisible: function () {
+    var kb = liveState.state.snapshot().keyboard;
+    return !!(kb && kb.keyboard_visible === true);
+  },
+  // The full id, as closeByAppId takes it; the snapshot's app is the short one.
+  foregroundApp: function (cb) {
+    var id = (liveState.state.snapshot().application || {}).app_id || null;
+    cb(id === voicebar.APP ? voiceLastApp : id);
+  },
+  apps: telemetry.getInstalledApps,
+  // The TV's volume and mute as last reported, to turn it down while listening.
+  sound: function () { return liveState ? liveState.state.snapshot().audio || null : null; },
+  // Glasshouse Home's list; a stale one will do rather than waiting on the TV.
+  channels: function (cb) { if (glasshouseHome) glasshouseHome.channelList(cb, true); else cb(null); },
+  inputs: function () { return telemetry.inputNameMap; },
+  switchableInputs: function () { return Object.keys(names.INPUTS); },
+  services: servicesModule,
+  conductorKeptOff: function () { return remoteKeys.wantsServiceOff('voiceconductor'); },
+  openBar: voicebar.open,
+  switched: voicebar.switched,
+  writeSettings: routes.writeSettings,
+  tmpDir: path.join(path.dirname(CONFIG_FILE), 'voice')
+});
+
 routes.init({
+  voice: voice,
   // Where the gzipped dashboard page is kept between starts.
   stateDir: __dirname,
   barPress: barPress,
@@ -1523,6 +1602,7 @@ if (!CLI_MODE) {
 
 if (!CLI_MODE) servicesModule.startEnforcing();
 if (!CLI_MODE) appDns.start();
+if (!CLI_MODE) voice.start();
 if (!CLI_MODE) appsModule.syncLauncherPort(CONFIG.port);
 if (!CLI_MODE) pushedApps.start();
 // Discovery carries the icons' address once the server is listening.
@@ -1603,6 +1683,8 @@ if (CLI_MODE) {
                 if (r6 && r6.refreshed && r6.ok) console.log('home: blank window app refreshed to current release');
                 tvApp('refresh', function (r7) {
                   if (r7 && r7.refreshed && r7.ok) console.log('iptv: standalone app refreshed to current release');
+                  // The voice bar's app, installed while the voice assistant is on.
+                  voicebar.start();
                 }, 'iptv-app');
               }, 'wakefocus-app');
             }, 'hacamera-app');
@@ -2884,7 +2966,7 @@ if (!CLI_MODE) {
   homebar.start();
   haBar.start();
   liveState.state.onChange(function (ev) {
-    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); }
+    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); voicebar.poke(); }
   });
 
   telemetry.detectDeviceInfo(function() {
