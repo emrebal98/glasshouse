@@ -27,7 +27,9 @@ process.on('exit', function () {
 var config = { allowControl: true, voice: { enabled: true, liveText: false, lang: 'tr',
   stt: { url: 'https://x/v1', model: 'w', key: 'k' }, ai: { url: 'https://x/v1', model: 'm', key: 'k' } } };
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
-var chats = 0, transcribed = [], holdTranscribe = null;
+var chats = 0, transcribed = [], holdTranscribe = null, chatError = null;
+// Set to make a step throw or never answer.
+var barThrows = false, connectThrows = false, holdForeground = false, holdControl = false;
 // How the fake voiceinput answers startStreaming.
 var subMode = 'normal';
 
@@ -55,22 +57,24 @@ function chunk(amp) {
 }
 function speak(ms, amp) { for (var t = 0; t < ms; t += 16) socket.emit('data', chunk(amp)); }
 
-var conductor = { available: true, disabled: false, switches: [] };
+// hold collects the next switch's callback; error makes it fail; answered counts the replies.
+var conductor = { available: true, disabled: false, switches: [], hold: null, error: null, answered: 0 };
 var patches = [];
 var pollWaiters = [];
 
 var heard = 'Hey LG, kendini kapat.', chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
-function options(messagesPath) {
-  return {
+function options(messagesPath, extra) {
+  var o = {
     config: config,
     messagesPath: messagesPath,
-    pollMs: 10,
+    pollMs: 5,
     micStartMs: 50,
     tmpDir: wavDir,
     onPoll: function () { var w = pollWaiters; pollWaiters = []; w.forEach(function (fn) { fn(); }); },
     luna: function (uri, params, cb) { lunaCalls.push(uri); setImmediate(function () { cb({ returnValue: true }); }); },
     subscription: Sub,
     connect: function () {
+      if (connectThrows) throw new Error('EACCES');
       connects++;
       var sock = socket = new EventEmitter();
       sock.destroy = function () {};
@@ -84,11 +88,17 @@ function options(messagesPath) {
         if (holdTranscribe) return holdTranscribe(cb);
         setImmediate(function () { cb(null, heard); });
       },
-      chat: function (s, messages, tools, cb) { chats++; setImmediate(function () { cb(null, { tool_calls: [chatCall] }); }); }
+      chat: function (s, messages, tools, cb) {
+        chats++;
+        setImmediate(function () { if (chatError) cb(chatError); else cb(null, { tool_calls: [chatCall] }); });
+      }
     },
-    doControl: function (action, value, cb) { controls.push([action, value]); setImmediate(function () { cb({ ok: true }); }); },
+    doControl: function (action, value, cb) {
+      controls.push([action, value]);
+      if (!holdControl) setImmediate(function () { cb({ ok: true }); });
+    },
     keyboardVisible: function () { return keyboardOpen; },
-    foregroundApp: function (cb) { cb('com.webos.app.livetv'); },
+    foregroundApp: function (cb) { if (!holdForeground) cb('com.webos.app.livetv'); },
     apps: function () { return [{ id: 'netflix', title: 'Netflix' }]; },
     inputs: function () { return { hdmi1: 'HDMI 1' }; },
     services: {
@@ -97,13 +107,25 @@ function options(messagesPath) {
       switchHidden: function (id, off, cb) {
         assert.strictEqual(id, 'voiceconductor');
         conductor.switches.push(off);
-        conductor.disabled = off;
-        setImmediate(function () { cb({ ok: true }); });
+        if (conductor.hold) return conductor.hold.push(cb);
+        var error = conductor.error;
+        if (!error) conductor.disabled = off;
+        setImmediate(function () {
+          cb(error ? { ok: false, error: error } : { ok: true });
+          conductor.answered++;
+        });
       }
     },
     writeSettings: function (patch, cb) { patches.push(JSON.parse(JSON.stringify(patch))); cb(null); },
-    openBar: function () { barLaunches++; }
+    openBar: function () { if (barThrows) throw new Error('no app manager'); barLaunches++; }
   };
+  for (var k in extra || {}) o[k] = extra[k];
+  return o;
+}
+function quietLog(fn) {
+  var logged = [], log = console.log;
+  console.log = function (line) { logged.push(line); };
+  return function () { console.log = log; return logged; };
 }
 voice.init(options(LOG));
 voice.watch(function (e) { events.push(e); });
@@ -111,7 +133,7 @@ voice.watch(function (e) { events.push(e); });
 // Level events come every 80 ms; the tests follow the other states.
 function steps() { return events.filter(function (e) { return e.state !== 'level'; }); }
 function states() { return steps().map(function (e) { return e.state; }); }
-function when(test, fn) { (function poll() { if (test()) fn(); else setTimeout(poll, 5); })(); }
+function when(test, fn) { (function poll() { if (test()) fn(); else setTimeout(poll, 1); })(); }
 function afterPoll(fn) { pollWaiters.push(fn); }
 function wavsLeft() { return fs.readdirSync(wavDir).filter(function (f) { return /\.wav$/.test(f); }); }
 function reset() { events = []; controls = []; socket = null; connects = 0; chats = 0; transcribed = []; subMode = 'normal'; }
@@ -318,17 +340,144 @@ tests.push(function () {
 // Cancelled while the recording is written: it is never sent.
 tests.push(function () {
   var stop = voice.watch(function (e) { if (e.state === 'sending') voice.cancel(); });
+  // The dropped recording is unlinked with nothing else to signal it, so the unlink is watched.
+  var unlink = fs.unlink;
+  fs.unlink = function (file, cb) {
+    unlink.call(fs, file, function (err) {
+      if (cb) cb(err);
+      if (/\.wav$/.test(file)) {
+        fs.unlink = unlink;
+        assert.deepEqual(transcribed, []);
+        assert.deepEqual(wavsLeft(), []);
+        next();
+      }
+    });
+  };
   fs.appendFileSync(LOG, TRIGGER);
   when(function () { return socket; }, function () {
     speak(600, 800); speak(900, 70);
     stop();
     assert.deepEqual(states(), ['listening', 'speech', 'sending', 'cancelled']);
-    // The write has nothing to signal when it is dropped; 50 ms is ample for it.
-    setTimeout(function () {
-      assert.deepEqual(transcribed, []);
-      assert.deepEqual(wavsLeft(), []);
+  });
+});
+
+// A socket that connects and then sends nothing is a stalled microphone.
+tests.push(function () {
+  voice.init(options(LOG, { micStartMs: 20 }));
+  var restore = quietLog();
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return states().indexOf('error') !== -1; }, function () {
+    voice.init(options(LOG));
+    assert.deepEqual(restore(), ['voice: mic: no audio']);
+    assert.strictEqual(last().reason, 'mic');
+    assert.strictEqual(connects, 1);
+    assert.ok(!voice.busy());
+    next();
+  });
+});
+
+// ... and so is one that stops sending after some audio.
+tests.push(function () {
+  voice.init(options(LOG, { micStartMs: 20 }));
+  var restore = quietLog();
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return socket; }, function () {
+    speak(300, 800);
+    when(function () { return states().indexOf('error') !== -1; }, function () {
+      voice.init(options(LOG));
+      assert.deepEqual(restore(), ['voice: mic: no audio']);
+      assert.deepEqual(states(), ['listening', 'speech', 'error']);
+      assert.ok(!voice.busy());
       next();
-    }, 50);
+    });
+  });
+});
+
+// The bar failing to open ends the session rather than leaving it busy.
+tests.push(function () {
+  var restore = quietLog();
+  barThrows = true;
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return states().indexOf('error') !== -1; }, function () {
+    barThrows = false;
+    assert.deepEqual(restore(), ['voice: mic: no app manager']);
+    assert.deepEqual(states(), ['error']);
+    assert.strictEqual(last().reason, 'mic');
+    assert.ok(!voice.busy());
+    next();
+  });
+});
+
+// So does connecting to the socket throwing.
+tests.push(function () {
+  var restore = quietLog();
+  connectThrows = true;
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return states().indexOf('error') !== -1; }, function () {
+    connectThrows = false;
+    assert.deepEqual(restore(), ['voice: mic: EACCES']);
+    assert.strictEqual(last().reason, 'mic');
+    assert.ok(!voice.busy());
+    next();
+  });
+});
+
+// A step whose callback never comes is ended by the session's deadline.
+[['foreground app', function (on) { holdForeground = on; }],
+ ['control', function (on) { holdControl = on; }]].forEach(function (c) {
+  tests.push(function () {
+    voice.init(options(LOG, { sessionMaxMs: 40 }));
+    c[1](true);
+    var restore = quietLog();
+    fs.appendFileSync(LOG, TRIGGER);
+    when(function () { return socket; }, function () {
+      speak(600, 800); speak(900, 70);
+      when(function () { return states().indexOf('error') !== -1; }, function () {
+        c[1](false);
+        voice.init(options(LOG));
+        assert.deepEqual(restore(), ['voice: timeout'], c[0]);
+        assert.deepEqual(states(), ['listening', 'speech', 'sending', 'error'], c[0]);
+        assert.strictEqual(last().reason, 'timeout');
+        assert.ok(last().message);
+        assert.ok(!voice.busy());
+        next();
+      });
+    });
+  });
+});
+
+// A listener that unsubscribes itself does not make the next one miss the event.
+tests.push(function () {
+  var got = [];
+  var stopFirst = voice.watch(function () { stopFirst(); });
+  var stopSecond = voice.watch(function (e) { got.push(e.state); });
+  fs.appendFileSync(LOG, TRIGGER);
+  when(function () { return got.length; }, function () {
+    assert.deepEqual(got, ['listening']);
+    voice.cancel();
+    stopSecond();
+    next();
+  });
+});
+
+// Test: a tool call without its function is no tool, and errors reach the browser cleaned.
+tests.push(function () {
+  chatCall = { id: 'call_1' };
+  voice.test('kapat', function (r) {
+    assert.deepEqual(r, { ok: true, tool: null, arguments: null, content: null });
+    chatCall = { 'function': { arguments: '{}' } };
+    voice.test('kapat', function (r2) {
+      assert.strictEqual(r2.tool, null);
+      assert.strictEqual(r2.arguments, '{}');
+      chatError = new Error('curl: (22) https://api.example.com/v1?key=sk_0123456789abcdefghijklmnop 401');
+      voice.test('kapat', function (r3) {
+        chatError = null;
+        chatCall = { 'function': { name: 'powerOff', arguments: '{}' } };
+        assert.strictEqual(r3.ok, false);
+        assert.ok(r3.error.indexOf('example') === -1 && r3.error.indexOf('sk_') === -1, r3.error);
+        next();
+      });
+    });
   });
 });
 
@@ -377,6 +526,59 @@ tests.push(function () {
   assert.deepEqual(conductor.switches, []);
   delete config.voice.stoppedConductor;
   next();
+});
+
+// Switched off while stopping LG's assistant: the stop is undone and not recorded.
+tests.push(function () {
+  conductor.disabled = false;
+  conductor.switches = [];
+  conductor.hold = [];
+  var before = patches.length;
+  config.voice.enabled = true;
+  voice.apply();
+  config.voice.enabled = false;
+  voice.apply();
+  assert.deepEqual(conductor.switches, [true]);
+  var held = conductor.hold;
+  conductor.hold = null;
+  conductor.disabled = true;
+  held[0]({ ok: true });
+  assert.deepEqual(conductor.switches, [true, false]);
+  when(function () { return conductor.answered && !conductor.disabled; }, function () {
+    assert.strictEqual(patches.length, before);
+    assert.strictEqual(config.voice.stoppedConductor, undefined);
+    conductor.answered = 0;
+    next();
+  });
+});
+
+// Starting LG's assistant again failing keeps the flag, so a later try still does it.
+tests.push(function () {
+  config.voice.enabled = false;
+  config.voice.stoppedConductor = true;
+  conductor.disabled = true;
+  conductor.switches = [];
+  conductor.error = 'refused by https://tv.local/x';
+  var before = patches.length;
+  var restore = quietLog();
+  voice.apply();
+  when(function () { return conductor.answered; }, function () {
+    var logged = restore();
+    assert.deepEqual(logged, ['voice: voiceconductor: refused by [url]']);
+    assert.strictEqual(config.voice.stoppedConductor, true);
+    assert.strictEqual(patches.length, before);
+    conductor.error = null;
+    conductor.answered = 0;
+    voice.apply();
+    when(function () { return conductor.answered; }, function () {
+      assert.deepEqual(conductor.switches, [false, false]);
+      assert.strictEqual(conductor.disabled, false);
+      assert.strictEqual(config.voice.stoppedConductor, undefined);
+      assert.strictEqual(patches.length, before + 1);
+      conductor.answered = 0;
+      next();
+    });
+  });
 });
 
 // No log file yet: polling goes on, and a trigger in it once made is heard.

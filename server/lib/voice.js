@@ -24,7 +24,7 @@ var LEVEL_EVERY_MS = 80;
 var CONDUCTOR = 'voiceconductor';
 
 var config, lunaFn, Subscription, connectFn, api, doControlFn, keyboardVisibleFn, foregroundAppFn;
-var appsFn, inputsFn, openBarFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, detectorOpts;
+var appsFn, inputsFn, openBarFn, writeSettingsFn, onPollFn, tmpDir, messagesPath, pollMs, micStartMs, sessionMaxMs, detectorOpts;
 /** @type {typeof import('./services') | null} */
 var servicesModule = null;
 var listeners = [];
@@ -35,7 +35,10 @@ var seq = 0;
 /*
  * opts.tmpDir holds the recordings and the request bodies, so it is made
  * readable by the server alone (tvweb passes /var/lib/tvweb/voice).
- * opts.micStartMs is how long voiceinput has to hand over its socket.
+ * opts.micStartMs is how long voiceinput has to hand over its socket, and
+ * then how long the socket may go without sending audio.
+ * opts.sessionMaxMs bounds a whole session, from the trigger to its end, so
+ * a callback that never comes cannot keep "Hey LG" busy for good.
  * opts.onPoll, for tests, is called after each read of the log.
  */
 function init(opts) {
@@ -57,6 +60,7 @@ function init(opts) {
   messagesPath = opts.messagesPath || logs.MESSAGES_LOG;
   pollMs = opts.pollMs || 200;
   micStartMs = opts.micStartMs || 3000;
+  sessionMaxMs = opts.sessionMaxMs || 30000;
   detectorOpts = opts.detector || {};
   privateDir();
   if (typeof api.init === 'function') api.init({ tmpDir: tmpDir });
@@ -79,8 +83,10 @@ function enabled() { return !!settings().enabled; }
 
 function emit(e) {
   e.at = Date.now();
-  for (var i = 0; i < listeners.length; i++) {
-    try { listeners[i](e); } catch (err) { console.log('voice: listener: ' + err.message); }
+  // A copy: a listener that unsubscribes itself would shift the next one past the loop.
+  var current = listeners.slice();
+  for (var i = 0; i < current.length; i++) {
+    try { current[i](e); } catch (err) { console.log('voice: listener: ' + err.message); }
   }
 }
 
@@ -144,15 +150,22 @@ function conductor(on) {
     // Already off: someone else's doing unless the flag says it was this.
     if (svc.isDisabled(CONDUCTOR) || !svc.available(CONDUCTOR)) return;
     svc.switchHidden(CONDUCTOR, true, function (r) {
-      if (!r || !r.ok) return console.log('voice: ' + CONDUCTOR + ': ' + (r && r.error || 'not switched'));
+      if (!r || !r.ok) return conductorLog(r);
+      // Switched off while this was in flight: the off path saw no flag to act on.
+      if (!enabled()) return svc.switchHidden(CONDUCTOR, false, conductorLog);
       if (!mine) markConductor(true);
     });
   } else if (mine) {
     svc.switchHidden(CONDUCTOR, false, function (r) {
-      if (!r || !r.ok) console.log('voice: ' + CONDUCTOR + ': ' + (r && r.error || 'not switched'));
+      // The flag stays until LG's assistant is really back, so a later try still owns it.
+      if (!r || r.ok === false) return conductorLog(r);
       markConductor(false);
     });
   }
+}
+
+function conductorLog(r) {
+  if (!r || r.ok === false) console.log('voice: ' + CONDUCTOR + ': ' + logDetail(r && r.error || 'not switched'));
 }
 
 function markConductor(on) {
@@ -162,7 +175,7 @@ function markConductor(on) {
     else delete config.voice.stoppedConductor;
   }
   writeSettingsFn({ voice: { stoppedConductor: on ? true : undefined } }, function (err) {
-    if (err) console.log('voice: settings: ' + err.message);
+    if (err) console.log('voice: settings: ' + logDetail(err.message));
   });
 }
 
@@ -176,8 +189,14 @@ function triggered() {
   var dictation = !!keyboardVisibleFn();
   var s = session = { dictation: dictation, chunks: [], split: audio.splitter(), detector: audio.detector(detectorOpts),
     lastLevel: 0, lastLive: 0, livePending: false, ended: false, sub: null, socket: null, connected: false,
-    watchdog: null };
-  if (!dictation) openBarFn();
+    watchdog: null, quiet: null, deadline: null };
+  s.deadline = setTimeout(function () {
+    s.deadline = null;
+    if (!gone(s)) fail(s, 'timeout');
+  }, sessionMaxMs);
+  if (!dictation) {
+    try { openBarFn(); } catch (e) { return fail(s, 'mic', e.message); }
+  }
   emit({ state: 'listening', dictation: dictation });
   s.watchdog = setTimeout(function () {
     s.watchdog = null;
@@ -202,12 +221,17 @@ function triggered() {
 }
 
 function listen(s, socketPath) {
-  s.socket = connectFn(socketPath);
+  try { s.socket = connectFn(socketPath); } catch (e) { return fail(s, 'mic', e.message); }
   s.socket.on('connect', function () {
     s.connected = true;
     if (s.watchdog) { clearTimeout(s.watchdog); s.watchdog = null; }
+    if (!gone(s) && !s.ended) expectAudio(s);
   });
-  s.socket.on('data', function (d) { if (!gone(s) && !s.ended) heard(s, d); });
+  s.socket.on('data', function (d) {
+    if (gone(s) || s.ended) return;
+    expectAudio(s);
+    heard(s, d);
+  });
   s.socket.on('error', function (e) { if (!gone(s) && !s.ended) fail(s, 'mic', e.message); });
   // voiceinput closing the stream ends the command as if silence had.
   function closed() {
@@ -217,6 +241,15 @@ function listen(s, socketPath) {
   }
   s.socket.on('end', closed);
   s.socket.on('close', closed);
+}
+
+// A socket that stays open with nothing on it is a microphone that stalled.
+function expectAudio(s) {
+  if (s.quiet) clearTimeout(s.quiet);
+  s.quiet = setTimeout(function () {
+    s.quiet = null;
+    if (!gone(s) && !s.ended) fail(s, 'mic', 'no audio');
+  }, micStartMs);
 }
 
 function heard(s, d) {
@@ -267,6 +300,7 @@ function live(s) {
 
 function stopStream(s) {
   if (s.watchdog) { clearTimeout(s.watchdog); s.watchdog = null; }
+  if (s.quiet) { clearTimeout(s.quiet); s.quiet = null; }
   if (s.sub) { s.sub.stop(); s.sub = null; }
   if (s.socket) { try { s.socket.destroy(); } catch (e) {} s.socket = null; }
   lunaFn('com.webos.service.voiceinput/stopStreaming', { id: STREAM.id }, function () {});
@@ -323,7 +357,12 @@ function run(s, words, c) {
 
 function done(s, words, answer, c) {
   emit({ state: 'done', text: words, answer: answer || null, action: c ? c.action : null, value: c ? c.value : null });
-  session = null;
+  endSession(s);
+}
+
+function endSession(s) {
+  if (s.deadline) { clearTimeout(s.deadline); s.deadline = null; }
+  if (session === s) session = null;
 }
 
 /*
@@ -347,7 +386,7 @@ function fail(s, reason, detail) {
   var clean = detail ? logDetail(detail) : '';
   console.log('voice: ' + reason + (clean ? ': ' + clean : ''));
   emit({ state: 'error', reason: reason, message: errorText(reason) });
-  session = null;
+  endSession(s);
 }
 
 function errorText(reason) {
@@ -356,6 +395,7 @@ function errorText(reason) {
     case 'network': return msg('srv.voice.network', 'Could not reach the voice service');
     case 'unknown': return msg('srv.voice.unknown', 'Did not understand');
     case 'control': return msg('srv.voice.control', 'The TV did not do it');
+    case 'timeout': return msg('srv.voice.timeout', 'Took too long');
   }
   return msg('srv.voice.mic', 'The microphone did not start');
 }
@@ -365,7 +405,7 @@ function cancel() {
   var s = session;
   if (!s) return;
   endStream(s);
-  session = null;
+  endSession(s);
   emit({ state: 'cancelled' });
 }
 
@@ -383,9 +423,12 @@ function aiSettings() {
 function test(words, cb) {
   var messages = [{ role: 'system', content: text.prompt(settings().lang || 'en') }, { role: 'user', content: words }];
   api.chat(aiSettings(), messages, text.tools(appsFn(), inputsFn()), function (err, m) {
-    if (err) return cb({ ok: false, error: err.message });
+    // The browser gets the error as the log does: curl's and the service's text can carry keys.
+    if (err) return cb({ ok: false, error: logDetail(err.message) });
     var call = m && m.tool_calls && m.tool_calls[0];
-    cb({ ok: true, tool: call ? call['function'].name : null, arguments: call ? call['function'].arguments : null,
+    var fn = call && call['function'];
+    cb({ ok: true, tool: fn && typeof fn.name === 'string' ? fn.name : null,
+      arguments: fn && fn.arguments !== undefined ? fn.arguments : null,
       content: m && m.content || null });
   });
 }
