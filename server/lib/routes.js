@@ -427,7 +427,7 @@ function mergeVoice(body, cur) {
       out.url = b.url.trim();
     }
     if (b.model !== undefined) {
-      if (typeof b.model !== 'string' || !/^[\w.\/:-]{1,100}$/.test(b.model.trim()) && b.model.trim() !== '') return { error: name + '.model' };
+      if (typeof b.model !== 'string' || !/^[\w.\/:@-]{1,100}$/.test(b.model.trim()) && b.model.trim() !== '') return { error: name + '.model' };
       out.model = b.model.trim();
     }
     if (b.key !== undefined) {

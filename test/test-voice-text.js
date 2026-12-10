@@ -102,3 +102,9 @@ assert.ok(/constructor/.test(text.prompt('constructor')));
 assert.ok(!/function/.test(text.prompt('constructor')));
 
 console.log('ALL test-voice-text.js assertions passed!');
+
+assert.deepEqual(text.say('  hi  '), { say: 'hi' });
+assert.deepEqual(text.say(new Array(300).join('a')), { say: new Array(201).join('a') });
+assert.strictEqual(text.say('   '), null);
+assert.strictEqual(text.say(null), null);
+assert.strictEqual(text.say(5), null);

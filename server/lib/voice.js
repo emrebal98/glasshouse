@@ -157,12 +157,14 @@ function conductor(on) {
       if (!r || !r.ok) return conductorLog(r);
       // Switched off while this was in flight: the off path saw no flag to act on.
       if (!enabled()) return svc.switchHidden(CONDUCTOR, false, conductorLog);
-      if (!mine) markConductor(true);
+      markConductor(true);
     });
   } else if (mine) {
     svc.switchHidden(CONDUCTOR, false, function (r) {
       // The flag stays until LG's assistant is really back, so a later try still owns it.
       if (!r || r.ok === false) return conductorLog(r);
+      // Voice came back on while this was in flight: the on path owns the flag now.
+      if (enabled()) return;
       markConductor(false);
     });
   }
@@ -343,7 +345,7 @@ function decide(s, words) {
       if (gone(s)) return;
       if (err) return fail(s, 'network', err.message);
       var call = m && m.tool_calls && m.tool_calls[0];
-      var c = call ? text.toControl(call, ctx) : (m && m.content ? { say: m.content } : null);
+      var c = call ? text.toControl(call, ctx) : (m ? text.say(m.content) : null);
       if (!c) return fail(s, 'unknown');
       if (c.say) return done(s, words, c.say);
       run(s, words, c);

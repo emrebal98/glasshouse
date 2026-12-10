@@ -132,15 +132,21 @@ function toControl(call, ctx) {
     case 'screenOff': return { action: 'screenOff', value: null };
     case 'sleepTimer': return isNumber(a.minutes) ? { action: 'sleepTimer', value: sleepValue(a.minutes) } : null;
     case 'say':
-      var said = typeof a.text === 'string' ? a.text.trim() : '';
-      return said ? { say: said.slice(0, 200) } : null;
+      return say(a.text);
   }
   return null;
+}
+
+// A spoken reply as {say}: a non-empty string, trimmed, at most 200 characters; else null.
+function say(value) {
+  var said = typeof value === 'string' ? value.trim() : '';
+  return said ? { say: said.slice(0, 200) } : null;
 }
 
 module.exports = {
   tools: tools,
   toControl: toControl,
+  say: say,
   prompt: prompt,
   clean: clean,
   invented: invented

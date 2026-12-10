@@ -156,6 +156,13 @@ steps([
     });
   },
   function (next) {
+    request('POST', '/api/voice?k=tok', { ai: { model: '@cf/meta/llama-3-8b-instruct' } }, function (codeAt, rAt) {
+      assert.strictEqual(codeAt, 200, JSON.stringify(rAt));
+      assert.strictEqual(config.voice.ai.model, '@cf/meta/llama-3-8b-instruct');
+      next();
+    });
+  },
+  function (next) {
     // A URL with '@' in its path is still an address.
     request('POST', '/api/voice?k=tok', { stt: { url: 'https://api.example/v1/@models' } }, function (code) {
       assert.strictEqual(code, 200);

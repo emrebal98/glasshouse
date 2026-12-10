@@ -27,7 +27,7 @@ process.on('exit', function () {
 var config = { allowControl: true, voice: { enabled: true, liveText: false, lang: 'tr',
   stt: { url: 'https://x/v1', model: 'w', key: 'k' }, ai: { url: 'https://x/v1', model: 'm', key: 'k' } } };
 var socket = null, connects = 0, lunaCalls = [], controls = [], events = [], keyboardOpen = false, barLaunches = 0;
-var chats = 0, transcribed = [], holdTranscribe = null, chatError = null;
+var chats = 0, transcribed = [], holdTranscribe = null, chatError = null, chatContent;
 // Set to make a step throw or never answer.
 var switches = [];
 var barThrows = false, connectThrows = false, holdForeground = false, holdControl = false;
@@ -91,7 +91,7 @@ function options(messagesPath, extra) {
       },
       chat: function (s, messages, tools, cb) {
         chats++;
-        setImmediate(function () { if (chatError) cb(chatError); else cb(null, { tool_calls: [chatCall] }); });
+        setImmediate(function () { if (chatError) cb(chatError); else if (chatContent !== undefined) cb(null, { content: chatContent }); else cb(null, { tool_calls: [chatCall] }); });
       }
     },
     doControl: function (action, value, cb) {
@@ -478,6 +478,30 @@ tests.push(function () {
   });
 });
 
+// A plain reply is bounded like the say tool: trimmed, 200 characters, and blank is not understood.
+[['  ' + new Array(300).join('a') + '  ', 'done', new Array(201).join('a')],
+ ['   ', 'error', null]].forEach(function (c) {
+  tests.push(function () {
+    chatContent = c[0];
+    var seen = [];
+    var stop = voice.watch(function (e) { seen.push(e); });
+    var restore = quietLog();
+    fs.appendFileSync(LOG, TRIGGER);
+    when(function () { return socket; }, function () {
+      speak(600, 800); speak(900, 70);
+      when(function () { return seen.some(function (e) { return e.state === c[1]; }); }, function () {
+        restore();
+        stop();
+        chatContent = undefined;
+        var e = seen[seen.length - 1];
+        if (c[1] === 'done') assert.strictEqual(e.answer, c[2]);
+        else assert.strictEqual(e.reason, 'unknown');
+        next();
+      });
+    });
+  });
+});
+
 // Test: a tool call without its function is no tool, and errors reach the browser cleaned.
 tests.push(function () {
   chatCall = { id: 'call_1' };
@@ -597,6 +621,40 @@ tests.push(function () {
       conductor.answered = 0;
       next();
     });
+  });
+});
+
+// Off and on again while stopping LG's assistant is in flight: the late off reply keeps the flag.
+tests.push(function () {
+  config.voice.enabled = true;
+  config.voice.stoppedConductor = true;
+  conductor.disabled = true;
+  conductor.switches = [];
+  conductor.hold = [];
+  var before = patches.length;
+  var held = conductor.hold;
+  // The real switch updates the disabled list at once, before its reply.
+  config.voice.enabled = false;
+  voice.apply();
+  conductor.disabled = false;
+  config.voice.enabled = true;
+  voice.apply();
+  conductor.disabled = true;
+  assert.deepEqual(conductor.switches, [false, true]);
+  conductor.hold = null;
+  held[0]({ ok: true });
+  held[1]({ ok: true });
+  assert.strictEqual(config.voice.stoppedConductor, true, 'the flag survives the stale reply');
+  assert.ok(patches.slice(before).every(function (p) { return p.voice.stoppedConductor === true; }));
+  config.voice.enabled = false;
+  config.voice.stoppedConductor = true;
+  conductor.disabled = true;
+  conductor.switches = [];
+  voice.apply();
+  when(function () { return conductor.answered; }, function () {
+    assert.deepEqual(conductor.switches, [false], 'off still restores it');
+    conductor.answered = 0;
+    next();
   });
 });
 
