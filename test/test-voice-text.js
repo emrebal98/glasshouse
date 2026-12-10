@@ -33,6 +33,10 @@ assert.ok(text.invented('Teşekkürler.'));
 assert.ok(text.invented('Beni dinlediğiniz için teşekkür ederiz...'));
 assert.ok(!text.invented('teşekkürler, sesi kıs'));
 assert.ok(!text.invented('Teşekkürler sesi kıs'));
+assert.ok(text.invented('Çok teşekkür ederim.'));
+assert.ok(text.invented('çok teşekkürler'));
+assert.ok(text.invented('Teşekkürler efendim.'));
+assert.ok(!text.invented('Çok teşekkürler, sesi kıs'));
 
 var apps = [{ id: 'netflix', title: 'Netflix' }, { id: 'youtube.leanback.v4', title: 'YouTube' }];
 var inputs = { hdmi1: 'PlayStation', hdmi2: 'HDMI 2' };
@@ -43,6 +47,10 @@ assert.deepEqual(names, ['launchApp', 'closeApp', 'input', 'volume', 'volumeStep
 assert.deepEqual(tools[0].function.parameters.properties.appId['enum'], ['netflix', 'youtube.leanback.v4']);
 assert.ok(/netflix = Netflix/.test(tools[0].function.description));
 assert.deepEqual(tools[2].function.parameters.properties.id['enum'], ['hdmi1', 'hdmi2', 'livetv']);
+// No apps: the property has no enum at all, as an empty one is invalid JSON Schema.
+var bare = text.tools([], {});
+assert.deepEqual(bare[0].function.parameters.properties.appId, { type: 'string' });
+assert.deepEqual(bare[2].function.parameters.properties.id['enum'], ['livetv']);
 
 function call(name, args) { return { 'function': { name: name, arguments: JSON.stringify(args) } }; }
 var fg = 'com.webos.app.livetv';
@@ -64,6 +72,12 @@ assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 45 }), ctx), { act
 assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 0 }), ctx), { action: 'sleepTimer', value: 'off' });
 assert.deepEqual(text.toControl(call('sleepTimer', { minutes: 500 }), ctx), { action: 'sleepTimer', value: '120' });
 assert.deepEqual(text.toControl(call('say', { text: 'Bilmiyorum' }), ctx), { say: 'Bilmiyorum' });
+// say takes only a non-empty string, cut to 200 characters.
+assert.strictEqual(text.toControl(call('say', { text: '   ' }), ctx), null);
+assert.strictEqual(text.toControl(call('say', { text: 42 }), ctx), null);
+assert.strictEqual(text.toControl(call('say', { text: ['a'] }), ctx), null);
+assert.strictEqual(text.toControl(call('say', { text: { a: 1 } }), ctx), null);
+assert.strictEqual(text.toControl(call('say', { text: new Array(300).join('a') }), ctx).say.length, 200);
 // A broken call is no control.
 assert.strictEqual(text.toControl({ 'function': { name: 'launchApp', arguments: '{' } }, ctx), null);
 assert.strictEqual(text.toControl(call('format', {}), ctx), null);

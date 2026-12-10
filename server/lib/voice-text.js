@@ -17,7 +17,7 @@ var INVENTED = [
   /^altyaz[ıi]/i,
   // [iİ]: JavaScript's /i does not fold the dotted capital İ to i.
   // Only as the whole utterance: "teşekkürler, sesi kıs" is a command.
-  /^(?:(?:bizi|beni)\s+)?(?:(?:[iİ]zle|dinle)di[gğ]iniz\s+i[cç]in\s+)?te[sş]ekk[uü]r(?:ler|\s+eder[iı][mz])[\s.,!?…]*$/i,
+  /^(?:(?:bizi|beni)\s+)?(?:(?:[iİ]zle|dinle)di[gğ]iniz\s+i[cç]in\s+)?(?:[cç]ok\s+)?te[sş]ekk[uü]r(?:ler|\s+eder[iı][mz])(?:\s+efendim)?[\s.,!?…]*$/i,
   /abone ol/i
 ];
 
@@ -37,6 +37,11 @@ function tool(name, description, properties, required) {
     parameters: { type: 'object', properties: properties || {}, required: required || [] } } };
 }
 
+// An empty enum is invalid JSON Schema, which some services refuse the whole request for.
+function idProperty(ids) {
+  return ids.length ? { type: 'string', 'enum': ids } : { type: 'string' };
+}
+
 var MEDIA_KEYS = ['play', 'pause', 'stop', 'fastForward', 'rewind'];
 
 // The tools, named for what the model is asked and mapped to doControl in toControl.
@@ -50,10 +55,10 @@ function tools(apps, inputs) {
   if (inputIds.indexOf('livetv') === -1) { inputIds.push('livetv'); inputNames.push('livetv = Live TV'); }
   return [
     tool('launchApp', 'Open an app. Installed: ' + appNames.join(', '),
-      { appId: { type: 'string', 'enum': appIds } }, ['appId']),
+      { appId: idProperty(appIds) }, ['appId']),
     tool('closeApp', 'Close the app in front.'),
     tool('input', 'Switch the TV input. Inputs: ' + inputNames.join(', '),
-      { id: { type: 'string', 'enum': inputIds } }, ['id']),
+      { id: idProperty(inputIds) }, ['id']),
     tool('volume', 'Set the volume to a level 0-100.', { level: { type: 'integer' } }, ['level']),
     tool('volumeStep', 'Change the volume by a number of steps, negative is quieter. "A bit" is 5.',
       { delta: { type: 'integer' } }, ['delta']),
@@ -126,7 +131,9 @@ function toControl(call, ctx) {
     case 'powerOff': return { action: 'powerOff', value: null };
     case 'screenOff': return { action: 'screenOff', value: null };
     case 'sleepTimer': return isNumber(a.minutes) ? { action: 'sleepTimer', value: sleepValue(a.minutes) } : null;
-    case 'say': return a.text ? { say: String(a.text) } : null;
+    case 'say':
+      var said = typeof a.text === 'string' ? a.text.trim() : '';
+      return said ? { say: said.slice(0, 200) } : null;
   }
   return null;
 }
